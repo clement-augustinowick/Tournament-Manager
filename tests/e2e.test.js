@@ -4,8 +4,7 @@
 
 import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
-import { Tournament } from "../back/tournament.js";
-import { defaultConfig, sampleTeams, startServer } from "./helpers/fixture.js";
+import { startServer } from "./helpers/fixture.js";
 
 let browser = null;
 let skipReason = false;
@@ -55,9 +54,9 @@ const waitText = (sel, expected) =>
     poll(async () => (await text(sel)).trim() === String(expected), `${sel} devrait valoir "${expected}"`);
 const waitDialog = () => poll(() => dialogs.length > 0, "aucune alerte affichée");
 
-async function startNew(save = false) {
+async function startNew() {
     await page.click("#new_tournament");
-    await page.click(`#div_overlayAskingSave .btn:has-text("${save ? "Oui" : "Non"}")`);
+    await page.locator("#form_addTeams").waitFor({ state: "visible" });
 }
 
 async function addTeams(names) {
@@ -76,8 +75,8 @@ async function configure({ type = "RoundRobin", nbGameSet = 2, nbSetPoint = 5, p
     await page.click("#btn_TournamentTypeValidation");
 }
 
-async function playScreen(names = ["A", "B", "C", "D"], config = {}, save = false) {
-    await startNew(save);
+async function playScreen(names = ["A", "B", "C", "D"], config = {}) {
+    await startNew();
     await addTeams(names);
     await configure(config);
     await page.locator("#div_PLAY").waitFor({ state: "visible" });
@@ -107,33 +106,20 @@ describe("E2E - écran d'accueil", opts, () => {
         assert.equal(await visible("#form_addTeams"), false);
         assert.equal(await visible("#form_selectTournamentSpec"), false);
         assert.equal(await visible("#div_PLAY"), false);
-        assert.equal(await visible("#overlayAskingSave"), false);
     });
 
     it("Aucune erreur JavaScript au chargement de la page", async () => {
         assert.deepEqual(pageErrors, []);
     });
 
-    it("« Nouveau tournois » ouvre la fenêtre de sauvegarde, ✖ la ferme", async () => {
+    it("« Nouveau tournois » passe directement à l'ajout d'équipes", async () => {
         await page.click("#new_tournament");
-        assert.equal(await visible("#overlayAskingSave"), true);
-        await page.click("#overlayAskingSave .btn_closeOverlay");
-        assert.equal(await visible("#overlayAskingSave"), false);
-        assert.equal(await visible("#creation"), true);
-    });
-
-    it("« Non » : passe à l'ajout d'équipes", async () => {
-        await page.click("#new_tournament");
-        await page.click('#div_overlayAskingSave .btn:has-text("Non")');
         await page.locator("#form_addTeams").waitFor({ state: "visible" });
         assert.equal(await visible("#creation"), false);
-        assert.equal(await visible("#overlayAskingSave"), false);
     });
 
-    it("« Oui » : passe aussi à l'ajout d'équipes", async () => {
-        await page.click("#new_tournament");
-        await page.click('#div_overlayAskingSave .btn:has-text("Oui")');
-        await page.locator("#form_addTeams").waitFor({ state: "visible" });
+    it("l'adresse de la page n'a pas d'identifiant de tournoi tant qu'aucun n'est créé", async () => {
+        assert.equal(new URL(page.url()).hash, "");
     });
 });
 
@@ -578,98 +564,113 @@ describe("E2E - classement", opts, () => {
     });
 });
 
-describe("E2E - reprise d'un tournoi existant", opts, () => {
-    function buildState({ played = true } = {}) {
-        const t = new Tournament();
-        t.setTeams(sampleTeams(4));
-        t.configure({ ...defaultConfig, nbGameSet: 2 });
-        const m = t.matches[0].matches[0];
-        if (played) t.addSet(1, m.id, 5, 0);
-        return { state: t.getState(), firstMatch: m };
+describe("E2E - reprise d'un tournoi via l'adresse (#identifiant)", opts, () => {
+    const UUID = /^#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const hash = () => new URL(page.url()).hash;
+
+    // Changer seulement le #hash ne recharge pas la page : on force le rechargement
+    // pour que script.js relise l'adresse comme lors d'une vraie visite.
+    async function openWithHash(h) {
+        await page.goto(`${server.baseUrl}/#${h}`);
+        await page.reload();
     }
 
-    const upload = (content, name = "tournois.json") =>
-        page.setInputFiles("#input_loadTournament", {
-            name, mimeType: "application/json", buffer: Buffer.from(typeof content === "string" ? content : JSON.stringify(content))
-        });
-
-    it("« Tournois existant » ouvre le sélecteur de fichier", async () => {
-        const chooser = page.waitForEvent("filechooser");
-        await page.click("#old_tournament");
-        const fc = await chooser;
-        assert.equal(fc.isMultiple(), false);
+    it("la création d'un tournoi ajoute son identifiant dans l'adresse", async () => {
+        await playScreen(["A", "B", "C", "D"]);
+        await poll(() => UUID.test(hash()), "le #uuid devrait apparaître dans l'adresse");
     });
 
-    it("charge un fichier valide et affiche directement l'écran de jeu", async () => {
-        const { state, firstMatch } = buildState();
-        await upload(state);
+    it("recharger la page reprend le tournoi directement sur l'écran de jeu", async () => {
+        await playScreen(["A", "B", "C", "D"]);
+        await poll(() => UUID.test(hash()));
+
+        await page.reload();
         await page.locator("#div_PLAY").waitFor({ state: "visible" });
         assert.equal(await visible("#creation"), false);
         assert.deepEqual(await page.locator("#div_scorePanel .div_panelTeamName").allTextContents(), ["A", "B", "C", "D"]);
-        assert.equal((await stat(firstMatch.team1.name, "NbSetWon")).trim(), "1");
+        assert.deepEqual(pageErrors, []);
     });
 
-    it("les sets déjà joués sont visibles dans la fenêtre du match", async () => {
-        const { state } = buildState();
-        await upload(state);
+    it("les sets déjà joués sont conservés après un rechargement", async () => {
+        await playScreen(["A", "B", "C", "D"], { nbGameSet: 2 });
+        const [team1] = (await openMatch(0)).split(" VS ");
+        await enterSet(5, 0);
+        await waitText("#p_nbSetTeam1", 1);
+
+        await page.reload();
         await page.locator("#div_PLAY").waitFor({ state: "visible" });
+        await poll(async () => (await stat(team1, "NbSetWon")).trim() === "1", "le set aurait dû être conservé");
+
         await openMatch(0);
         assert.equal(await text("#p_nbSetTeam1"), "1");
         assert.equal((await text("#p_inputSetResult")).trim(), "Set 2 :");
     });
 
-    it("on peut continuer à jouer après le chargement", async () => {
-        const { state, firstMatch } = buildState();
-        await upload(state);
+    it("on peut continuer à jouer après le rechargement", async () => {
+        await playScreen(["A", "B", "C", "D"], { nbGameSet: 2 });
+        const [team1] = (await openMatch(0)).split(" VS ");
+        await enterSet(5, 0);
+        await waitText("#p_nbSetTeam1", 1);
+
+        await page.reload();
         await page.locator("#div_PLAY").waitFor({ state: "visible" });
         await openMatch(0);
         await enterSet(5, 0);
-        await poll(async () => (await stat(firstMatch.team1.name, "NbVictory")).trim() === "1", "victoire non comptée");
+        await poll(async () => (await stat(team1, "NbVictory")).trim() === "1", "victoire non comptée");
+        assert.deepEqual(dialogs, []);
     });
 
-    for (const [label, content] of [
-        ["un fichier qui n'est pas du JSON", "ceci n'est pas du json"],
-        ["un JSON vide", "{}"],
-        ["un JSON sans équipes valides", { teamsList: [], tournamentInfos: {}, matches: [] }],
-        ["un type de tournoi inconnu", (() => { const s = buildState().state; s.tournamentInfos.tournamentType = "???"; return s; })()]
-    ]) {
-        it(`affiche une erreur pour ${label} et reste sur l'accueil`, async () => {
-            await upload(content);
-            await waitDialog();
-            assert.match(dialogs[0], /Impossible de charger ce fichier/);
-            assert.equal(await visible("#creation"), true);
-            assert.equal(await visible("#div_PLAY"), false);
-        });
-    }
-
     it("reprend sur le round de la dernière saisie, et la navigation fonctionne ensuite", async () => {
-        const t = new Tournament();
-        t.setTeams(sampleTeams(4));
-        t.configure({ ...defaultConfig, nbGameSet: 2 });
-        t.addSet(2, t.matches[1].matches[0].id, 5, 0);
+        await playScreen(["A", "B", "C", "D"], { nbGameSet: 2 });
+        await page.click('.btn_navigation:has-text(">")'); // round 2
+        await openMatch(0);
+        await enterSet(5, 0);
+        await waitText("#p_nbSetTeam1", 1);
 
-        await upload(t.getState());
+        await page.reload();
         await page.locator("#div_PLAY").waitFor({ state: "visible" });
         const current = () => text(".div_round:not(.hidden) h3");
 
         assert.equal(await page.locator(".div_round:not(.hidden)").count(), 1);
         assert.equal(await current(), "Round 2");
-
         await page.click('.btn_navigation:has-text("<")');
         assert.equal(await current(), "Round 1");
     });
 
-    it("annuler la sélection (aucun fichier) ne fait rien", async () => {
-        await page.setInputFiles("#input_loadTournament", []);
-        await page.waitForTimeout(200);
-        assert.deepEqual(dialogs, []);
-        assert.equal(await visible("#creation"), true);
+    it("un autre appareil (nouvelle session) peut ouvrir le même lien", async () => {
+        await playScreen(["A", "B", "C", "D"]);
+        await poll(() => UUID.test(hash()));
+        const url = page.url();
+
+        const other = await browser.newContext({ locale: "fr-FR" });
+        try {
+            const page2 = await other.newPage();
+            await page2.goto(url);
+            await page2.locator("#div_PLAY").waitFor({ state: "visible" });
+            assert.deepEqual(await page2.locator("#div_scorePanel .div_panelTeamName").allTextContents(), ["A", "B", "C", "D"]);
+        } finally {
+            await other.close();
+        }
     });
 
-    it("le même fichier peut être rechargé après une erreur (input réinitialisé)", async () => {
-        await upload("pas du json");
-        await waitDialog();
-        await upload(buildState().state);
-        await page.locator("#div_PLAY").waitFor({ state: "visible" });
+    it("un identifiant inconnu : retour à l'accueil, adresse nettoyée, sans alerte", async () => {
+        await openWithHash("00000000-0000-4000-8000-000000000000");
+        await poll(() => hash() === "", "le hash invalide devrait être retiré de l'adresse");
+        assert.equal(await visible("#creation"), true);
+        assert.equal(await visible("#div_PLAY"), false);
+        assert.deepEqual(dialogs, []);
+    });
+
+    it("un hash qui n'est pas un identifiant : retour à l'accueil sans erreur", async () => {
+        await openWithHash("nimporte-quoi");
+        await poll(() => hash() === "", "le hash invalide devrait être retiré de l'adresse");
+        assert.equal(await visible("#creation"), true);
+        assert.deepEqual(pageErrors, []);
+    });
+
+    it("sans hash, la page d'accueil s'affiche normalement", async () => {
+        await page.goto(server.baseUrl);
+        assert.equal(await visible("#creation"), true);
+        assert.equal(await visible("#div_PLAY"), false);
     });
 });

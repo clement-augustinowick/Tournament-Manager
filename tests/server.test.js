@@ -1,24 +1,24 @@
 // Tests d'intégration de back/server.js : un vrai serveur est lancé (port libre, dossier maison
-// temporaire) et interrogé en HTTP. Les tests `todo` décrivent un comportement attendu que le
+// temporaire, base de données EN MÉMOIRE : jamais de Supabase) et interrogé en HTTP. Les tests `todo` décrivent un comportement attendu que le
 // code actuel ne respecte pas encore (voir tests/Tournament.test.js pour la convention).
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { defaultConfig, sampleTeams, startServer } from "./helpers/fixture.js";
 
-let s, state;
-beforeEach(async () => { s = await startServer(); state = null; });
+let s, id, state;
+beforeEach(async () => { s = await startServer(); id = null; state = null; });
 afterEach(async () => { await s.stop(); });
 
 async function setup(nbTeams = 4, config = {}) {
     const r = await s.post("/api/tournament", { teams: sampleTeams(nbTeams), ...defaultConfig, ...config });
-    if (r.json?.success) state = r.json.state;
+    if (r.json?.success) { id = r.json.id; state = r.json.state; }
     return r;
 }
 
-// Se comporte comme le navigateur : envoie l'état courant, et ne le remplace que si le serveur accepte.
+// Se comporte comme le navigateur : envoie l'identifiant du tournoi, et ne remplace l'état que si le serveur accepte.
 async function score(round, matchId, score1, score2) {
-    const r = await s.post(`/api/matches/${round}/${matchId}/score`, { state, score1, score2 });
+    const r = await s.post(`/api/matches/${round}/${matchId}/score`, { id, score1, score2 });
     if (r.json?.success) state = r.json.state;
     return r;
 }
@@ -152,6 +152,24 @@ describe("POST /api/tournament", () => {
         assert.match(r.json.error, /au moins 3 équipes/);
     });
 
+    it("renvoie l'identifiant (UUID) du tournoi enregistré en base", async () => {
+        const r = await setup(4);
+        assert.equal(r.status, 200);
+        assert.match(r.json.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    });
+
+    it("deux tournois créés ont deux identifiants différents", async () => {
+        const a = await setup(3);
+        const b = await setup(3);
+        assert.notEqual(a.json.id, b.json.id);
+    });
+
+    it("un tournoi refusé n'est pas enregistré (pas d'id renvoyé)", async () => {
+        const r = await setup(4, { nbSetPoint: 0 });
+        assert.equal(r.status, 400);
+        assert.equal(r.json.id, undefined);
+    });
+
     it("génère les rounds Round Robin", async () => {
         const r = await setup(4);
         assert.equal(r.status, 200);
@@ -191,7 +209,7 @@ describe("POST /api/tournament", () => {
 describe("POST /api/ranking", () => {
     it("renvoie le classement trié", async () => {
         await setup(3);
-        const r = await s.post("/api/ranking", { state });
+        const r = await s.post("/api/ranking", { id });
         assert.equal(r.status, 200);
         assert.equal(r.json.ranking.length, 3);
     });
@@ -200,14 +218,22 @@ describe("POST /api/ranking", () => {
         const { json } = await setup(3);
         const m = json.state.matches[0].matches[0];
         await score(1, m.id, 5, 0);
-        const ranking = (await s.post("/api/ranking", { state })).json.ranking;
+        const ranking = (await s.post("/api/ranking", { id })).json.ranking;
         assert.equal(ranking[0].name, m.team1.name);
         assert.equal(ranking[0].nbVictory, 1);
     });
 
-    it("400 si l'état est absent", async () => {
+    it("400 si l'identifiant est absent", async () => {
         const r = await s.post("/api/ranking", {});
         assert.equal(r.status, 400);
+    });
+
+    it("400 si l'identifiant est inconnu ou mal formé", async () => {
+        for (const bad of ["00000000-0000-4000-8000-000000000000", "pas-un-uuid", 42, null]) {
+            const r = await s.post("/api/ranking", { id: bad });
+            assert.equal(r.status, 400, String(bad));
+            assert.match(r.json.error, /Tournois? introuvable/);
+        }
     });
 
     it("GET /api/state et GET /api/ranking n'existent plus", async () => {
@@ -257,24 +283,45 @@ describe("POST /api/matches/:round/:match/score", () => {
         assert.equal(r.status, 400);
     });
 
-    it("400 si l'état est absent ou invalide", async () => {
-        for (const body of [{ score1: 5, score2: 0 }, { state: {}, score1: 5, score2: 0 }]) {
+    it("400 si l'identifiant du tournoi est absent, mal formé ou inconnu", async () => {
+        for (const body of [
+            { score1: 5, score2: 0 },
+            { id: "pas-un-uuid", score1: 5, score2: 0 },
+            { id: "00000000-0000-4000-8000-000000000000", score1: 5, score2: 0 }
+        ]) {
             const r = await s.post("/api/matches/1/1/score", body);
             assert.equal(r.status, 400);
+            assert.match(r.json.error, /Tournois? introuvable/);
         }
     });
 
-    it("renvoie currentRound = round du set enregistré, et il survit à un rechargement", async () => {
+    it("un score refusé ne modifie pas le tournoi enregistré", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 5); // refusé : set nul
+        const stored = (await s.get(`/api/tournaments/${id}`)).json.state;
+        assert.deepEqual(stored, json.state);
+    });
+
+    it("le score est bien enregistré en base (visible via GET)", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 2);
+        const stored = (await s.get(`/api/tournaments/${id}`)).json.state;
+        assert.deepEqual(stored.matches[0].matches[0].set, [{ score1: 5, score2: 2 }]);
+    });
+
+    it("renvoie currentRound = round du set enregistré, et il est conservé en base", async () => {
         const { json } = await setup(4);
         const m = json.state.matches[1].matches[0];
         const r = await score(2, m.id, 5, 0);
         assert.equal(r.json.state.currentRound, 2);
-        assert.equal((await s.post("/api/load", { state })).json.state.currentRound, 2);
+        assert.equal((await s.get(`/api/tournaments/${id}`)).json.state.currentRound, 2);
     });
 
     it("404 si les identifiants ne sont pas numériques", async () => {
         await setup(4);
-        const r = await s.post("/api/matches/a/b/score", { state, score1: 5, score2: 0 });
+        const r = await s.post("/api/matches/a/b/score", { id, score1: 5, score2: 0 });
         assert.equal(r.status, 404);
     });
 
@@ -284,30 +331,52 @@ describe("POST /api/matches/:round/:match/score", () => {
     });
 });
 
-describe("POST /api/load", () => {
-    it("un serveur vierge peut reprendre un état exporté et continuer", async () => {
+describe("GET /api/tournaments/:id", () => {
+    it("reprend un tournoi existant avec son état complet", async () => {
         const { json } = await setup(4, { nbGameSet: 2 });
         const m = json.state.matches[0].matches[0];
         await score(1, m.id, 5, 0);
-        const saved = state;
 
-        await s.stop();
-        s = await startServer(); // serveur vierge = on « revient sur le site »
-
-        const r = await s.post("/api/load", { state: saved });
+        const r = await s.get(`/api/tournaments/${id}`);
         assert.equal(r.status, 200);
-        assert.deepEqual(r.json.state, saved);
-
-        state = r.json.state;
-        assert.equal((await score(1, m.id, 5, 0)).status, 200);
+        assert.equal(r.json.success, true);
+        assert.equal(r.json.id, id);
+        assert.deepEqual(r.json.state, state);
     });
 
-    it("400 pour un fichier invalide", async () => {
-        for (const bad of [undefined, null, {}, { teamsList: [] }, "x"]) {
-            const r = await s.post("/api/load", { state: bad });
-            assert.equal(r.status, 400, JSON.stringify(bad));
-            assert.equal(r.json.success, false);
-        }
+    it("on peut continuer à jouer après la reprise", async () => {
+        const { json } = await setup(4, { nbGameSet: 2 });
+        const m = json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 0);
+
+        state = (await s.get(`/api/tournaments/${id}`)).json.state;
+        assert.equal((await score(1, m.id, 5, 0)).status, 200);
+        assert.equal(state.teamsList.find(t => t.teamNumber === m.team1.teamNumber).nbVictory, 1);
+    });
+
+    it("400 pour un UUID valide mais inconnu", async () => {
+        const r = await s.get("/api/tournaments/00000000-0000-4000-8000-000000000000");
+        assert.equal(r.status, 400);
+        assert.equal(r.json.success, false);
+        assert.match(r.json.error, /Tournois? introuvable/);
+    });
+
+    it("404 pour un identifiant qui n'a pas la forme d'un UUID", async () => {
+        assert.equal((await s.get("/api/tournaments/abc")).status, 404);
+    });
+
+    it("les tournois sont indépendants les uns des autres", async () => {
+        const a = await setup(3, { nbGameSet: 1 });
+        const idA = a.json.id;
+        const m = a.json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 0);                 // joue dans le tournoi A
+
+        const b = await setup(3, { nbGameSet: 1 }); // tournoi B, vierge
+        const stateB = (await s.get(`/api/tournaments/${b.json.id}`)).json.state;
+        const stateA = (await s.get(`/api/tournaments/${idA}`)).json.state;
+
+        assert.equal(stateB.matches[0].matches[0].set.length, 0);
+        assert.equal(stateA.matches[0].matches[0].set.length, 1);
     });
 });
 
@@ -345,21 +414,15 @@ describe("routage général", () => {
                 }
             }
         }
-        const ranking = (await s.post("/api/ranking", { state })).json.ranking;
+        const ranking = (await s.post("/api/ranking", { id })).json.ranking;
         assert.deepEqual(ranking.map(t => t.name), ["A", "B", "C", "D"]);
         assert.deepEqual(ranking.map(t => t.nbVictory), [3, 2, 1, 0]);
         assert.deepEqual(ranking.map(t => t.nbSetWon), [6, 4, 2, 0]);
     });
 
-    it("le serveur ne garde aucun état : il n'y a plus de tournoi partagé entre clients", async () => {
+    it("pas de tournoi implicite partagé : un client sans identifiant n'accède à rien", async () => {
         await setup(3);
-        const r = await s.post("/api/ranking", {}); // un autre client, sans état
-        assert.equal(r.status, 400);
-    });
-
-    it("le serveur ne garde aucun état : il n'y a plus de tournoi partagé entre clients", async () => {
-        await setup(3);
-        const r = await s.post("/api/ranking", {}); // un autre client, sans état
+        const r = await s.post("/api/ranking", {}); // un autre client, sans id
         assert.equal(r.status, 400);
     });
 });

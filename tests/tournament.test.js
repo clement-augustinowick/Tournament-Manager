@@ -5,10 +5,7 @@
 // Quand vous corrigez le code, supprimez simplement l'option `todo` du test.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { describe, it, mock } from "node:test";
+import { describe, it } from "node:test";
 import { Tournament } from "../back/tournament.js";
 import { defaultConfig, sampleTeams } from "./helpers/fixture.js";
 
@@ -28,17 +25,14 @@ describe("Tournament - état initial et reset()", () => {
         assert.deepEqual(t.teamsList, []);
         assert.deepEqual(t.matches, []);
         assert.equal(t.currentRound, 1);
-        assert.equal(t.saving, false);
         assert.equal(t.tournamentInfos.tournamentType, "");
     });
 
-    it("reset() efface équipes, matchs et option de sauvegarde", () => {
+    it("reset() efface équipes et matchs", () => {
         const t = makeTournament(4);
-        t.saving = true;
         t.reset();
         assert.deepEqual(t.teamsList, []);
         assert.deepEqual(t.matches, []);
-        assert.equal(t.saving, false);
         assert.equal(t.tournamentInfos.tournamentType, "");
     });
 });
@@ -770,13 +764,6 @@ describe("Tournament.loadState()", () => {
         assert.deepEqual(b.getRanking(), a.getRanking());
     });
 
-    it("active la sauvegarde automatique", () => {
-        const a = makeTournament(4);
-        const b = new Tournament();
-        b.loadState(a.getState());
-        assert.equal(b.saving, true);
-    });
-
     it("permet de continuer à jouer après le chargement", () => {
         const a = makeTournament(4, { nbGameSet: 2 });
         const m = allMatches(a)[0];
@@ -835,68 +822,4 @@ describe("Tournament.loadState()", () => {
         const t = new Tournament();
         assert.throws(() => t.loadState(data));
     });
-});
-
-describe("Tournament.save()", () => {
-    async function withTempDir(fn) {
-        const dir = await mkdtemp(path.join(os.tmpdir(), "tournoi-save-"));
-        try { await fn(dir); } finally { await rm(dir, { recursive: true, force: true }); }
-    }
-
-    it("écrit un JSON égal à getState() dans le dossier demandé", async () => {
-        await withTempDir(async dir => {
-            const t = makeTournament(4);
-            const file = await t.save("fr", dir);
-            assert.equal(path.dirname(file), dir);
-            assert.deepEqual(JSON.parse(await readFile(file, "utf8")), t.getState());
-        });
-    });
-
-    it("crée le dossier s'il n'existe pas (y compris imbriqué)", async () => {
-        await withTempDir(async dir => {
-            const nested = path.join(dir, "a", "b", "Downloads");
-            const file = await makeTournament(3).save("fr", nested);
-            assert.deepEqual(await readdir(nested), [path.basename(file)]);
-        });
-    });
-
-    it("nom de fichier : préfixe selon la langue et date JJ-MM-AAAA", async () => {
-        await withTempDir(async dir => {
-            mock.timers.enable({ apis: ["Date"], now: new Date(2026, 2, 5, 12, 0, 0) }); // 5 mars 2026 (heure locale)
-            try {
-                const t = makeTournament(3);
-                assert.equal(path.basename(await t.save("fr", dir)), "tournois-05-03-2026.json");
-                assert.equal(path.basename(await t.save("en", dir)), "tournament-05-03-2026.json");
-                assert.equal(path.basename(await t.save(undefined, dir)), "tournament-05-03-2026.json");
-                assert.equal(path.basename(await t.save("de", dir)), "tournament-05-03-2026.json");
-            } finally {
-                mock.timers.reset();
-            }
-        });
-    });
-
-    it("écrase le fichier du même jour avec la dernière version", async () => {
-        await withTempDir(async dir => {
-            const t = makeTournament(4, { nbGameSet: 2 });
-            await t.save("fr", dir);
-            t.addSet(1, allMatches(t)[0].id, 5, 0);
-            const file = await t.save("fr", dir);
-            const files = await readdir(dir);
-            assert.equal(files.length, 1);
-            assert.equal(JSON.parse(await readFile(file, "utf8")).matches[0].matches[0].set.length, 1);
-        });
-    });
-
-    // A corriger quand je demanderai le nom du tournois
-    // it("BUG: deux tournois différents le même jour s'écrasent mutuellement", {
-    //     todo: "Le nom ne contient que la date : un 2e tournoi du jour remplace le fichier du 1er"
-    // }, async () => {
-    //     await withTempDir(async dir => {
-    //         const a = makeTournament(3);
-    //         const b = makeTournament(5);
-    //         const fa = await a.save("fr", dir);
-    //         const fb = await b.save("fr", dir);
-    //         assert.notEqual(fa, fb);
-    //     });
-    // });
 });
