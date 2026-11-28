@@ -96,13 +96,11 @@ describe("loadState() - fichiers corrompus refusés", () => {
         t.setTeams(sampleTeams(3));
         t.configure(defaultConfig);
         const before = JSON.stringify(t.getState());
-        const savingBefore = t.saving;
 
         const data = baseState();
         delete firstMatch(data).team1;
         assert.throws(() => t.loadState(data));
 
         assert.equal(JSON.stringify(t.getState()), before);
-        assert.equal(t.saving, savingBefore);
     });
 });

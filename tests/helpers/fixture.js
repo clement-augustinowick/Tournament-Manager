@@ -10,7 +10,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const helpersDir = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(helpersDir, "..", "..");
 
 export function sampleTeams(n = 4) {
     return Array.from({ length: n }, (_, i) => ({
@@ -46,6 +47,9 @@ export async function startServer() {
     // Même arborescence que le vrai projet (server.js lit ../public).
     await cp(path.join(projectRoot, "back"), path.join(tmp, "back"), { recursive: true });
     await cp(path.join(projectRoot, "public"), path.join(tmp, "public"), { recursive: true });
+
+    // La copie de test utilise une base en mémoire à la place de Supabase (le vrai db.js reste intact).
+    await cp(path.join(helpersDir, "memoryDb.js"), path.join(tmp, "back", "db.js"));
     await writeFile(path.join(tmp, "package.json"), '{"type":"module"}');
 
     // Dossier "frère" de public, pour tester l'échappement de répertoire.

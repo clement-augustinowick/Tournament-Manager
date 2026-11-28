@@ -3,3 +3,4 @@ playwright-report/
 test-results/
 .env
 supabase_command.txt
+pachage-lock.json
