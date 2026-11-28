@@ -49,48 +49,6 @@ function showError(error) {
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-// function askingSaveTournament(){
-//     document.getElementById('overlayAskingSave').style.display = 'flex';
-// }
-
-// function closeAskingSaveOverlay(){
-//     document.getElementById('overlayAskingSave').style.display = 'none';
-// }
-
-// function checkOldTournament() {
-//     document.getElementById("input_loadTournament").click();
-// }
-
-async function loadTournamentFile(event) {
-    const file = event.target.files[0];
-    event.target.value = "";
-
-    if (!file) return;
-
-    try {
-        const text = await file.text();
-        const parsed = JSON.parse(text);
-
-        const result = await api("/api/load", {
-            method: "POST",
-            body: JSON.stringify({ state: parsed })
-        });
-
-        state = result.state;
-
-        document.getElementById("creation").style.display = "none";
-        document.getElementById("form_addTeams").style.display = "none";
-        document.getElementById("form_selectTournamentSpec").style.display = "none";
-        document.getElementById("div_PLAY").style.display = "flex";
-
-        displayTournament();
-    } catch (error) {
-        showError(new Error("Impossible de charger ce fichier : " + error.message));
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////////////////////////
-
 function goToTeamsForm(){
     document.getElementById("creation").style.display = "none";
     document.getElementById("form_addTeams").style.display = "flex";

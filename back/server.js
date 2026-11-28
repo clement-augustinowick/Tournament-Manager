@@ -93,13 +93,6 @@ async function handler(req, res) {
             return sendJson(res, 200, { success: true, state: tournament.getState() });
         }
 
-        // if (url === "/api/load" && req.method === "POST") {
-        //     const body = await readBody(req);
-        //     const state = buildTournament(body.state).getState();
-        //     const id = await createTournament(state);
-        //     return sendJson(res, 200, { success: true, id, state });
-        // }
-
         if (url === "/api/tournament" && req.method === "POST") {
             const body = await readBody(req);
             const tournament = new Tournament();
