@@ -65,20 +65,71 @@ function showError(error) {
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-function switchPages(currentPage, nextPage){
+const pages = ["home", "form_auth", "form_addTeams", "form_selectTournamentSpec", "tournament_research", "div_PLAY"];
+let currentPage = "home";
+let pageHistory = [];
+const btn_comeBack = document.getElementById("btn_comeBack");
+
+function switchPages(currentPage, nextPage, { replace = false, reset = false } = {}){
     if (currentPage == "home" && nextPage != "tournament_research" && !currentUser()){
-        document.getElementById("home").style.display = "none";
-        showAuthForm();
-        return;
+        nextPage = "form_auth";
     }
 
-    for (const section of ["home", "form_addTeams", "form_selectTournamentSpec", "div_PLAY", "tournament_research", "form_auth"]) {
-        document.getElementById(section).style.display = "none";
+    if (nextPage === "form_auth"){
+        showAuthForm();
     }
-    document.getElementById(nextPage).style.display = "flex";
+
+    if (reset){
+        pageHistory = ["home"];
+    } else if (!replace && nextPage !== currentPage) {
+        pageHistory.push(currentPage);
+    }
+
+    showPage(nextPage);
 }
 
+function showPage(page){
+    for (const p of pages) {
+        document.getElementById(p).style.display = "none";
+    }
+
+    document.getElementById(page).style.display = "flex";
+    btn_comeBack.style.display = page === "home" ? "none" : "";
+    currentPage = page;
+}
+
+function goBack() {
+    if (currentPage === "div_PLAY") {
+        leaveTournament();
+    }
+
+    showPage(pageHistory.pop() ?? "home");
+}
+
+function leaveTournament() {
+    history.replaceState(null, "", location.pathname + location.search);
+
+    CloseMatchOverlay();
+    CloseRankOverlay();
+
+    tournamentId = null;
+    user.state = "visitor";
+
+    resetCreation();
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
 let teamID = 1;
+
+function resetCreation() {
+    state = { teamsList: [], tournamentInfos: {}, matches: [], currentRound: 1 };
+    teamID = 1;
+
+    document.getElementById("input_teamName").value = `équipe${teamID}`;
+    document.getElementById("btn_teamsValidation").disabled = true;
+    DisplayTeamsList();
+}
 
 document.getElementById("input_teamName").value = `équipe${teamID}`;
 
@@ -736,4 +787,5 @@ for (const id of ["input_authName", "input_authEmail", "input_authPassword"]) {
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
+goBack()
 initAuth().then(resumeFromUrl);
