@@ -13,10 +13,53 @@
     <body>
         <div class="container">
 
-            <div id="creation">
+            <div id="userBar">
+                <div id="left">
+                    <button id="btn_comeBack" class="btn" onclick="switchPages()">Retour</button>
+                </div>
+
+                <div></div>
+
+                <div id="right">
+                    <span id="userBarName">admin</span>
+                    <button id="btn_log" class="btn" onclick="LogOut()">Déconnexion</button>
+                </div>
+            </div>
+
+        <!------------------------------------------------------------------------------------------------------------->
+
+            <div id="home">
                 <h1>Bienvenu sur votre gestionnaire de tournois</h1>
-                <button id="new_tournament" class="btn" onclick="goToTeamsForm()">Nouveau tournois</button>
+                <button id="new_tournament" class="btn" onclick="switchPages('home', 'form_addTeams')">Nouveau tournois</button>
                 <button id="follow_tournament" class="btn" onclick="goToTournamentResearch()">Rechercher un tournois</button>
+            </div>
+
+        <!------------------------------------------------------------------------------------------------------------->
+
+            <div id="form_auth" style="display:none;">
+                <h3 id="authTitle">Connexion</h3>
+                <p class="description">Connectez-vous pour créer un tournoi.</p>
+
+                <div id="div_authName" class="div_formElem" style="display:none;">
+                    <p>Nom d'utilisateur :</p>
+                    <input type="text" id="input_authName" autocomplete="nickname">
+                </div>
+
+                <div class="div_formElem">
+                    <p>Email :</p>
+                    <input type="email" id="input_authEmail" autocomplete="email">
+                </div>
+
+                <div class="div_formElem">
+                    <p>Mot de passe :</p>
+                    <input type="password" id="input_authPassword" minlength="6" autocomplete="current-password">
+                </div>
+
+                <p id="authMessage" class="description"></p>
+
+                <button id="btn_authSubmit" class="btn" onclick="SubmitAuth()">Se connecter</button>
+                <button id="btn_authSwitch" class="btn" onclick="ToggleAuthMode()">Pas de compte ? Créer un compte</button>
+                <button class="btn" onclick="switchPages('form_auth', 'home')">Retour</button>
             </div>
 
         <!------------------------------------------------------------------------------------------------------------->
@@ -41,7 +84,7 @@
                     </select>
 
                     <p>la date du tournois: </p>
-                    <input type="date">
+                    <input type="date" id="input_date">
 
                     <button id="resetFilter" class="btn" onclick="ResetFilter()">Supprimer les filtres</button>
                 </div>
@@ -80,6 +123,20 @@
             
             <div id="form_selectTournamentSpec" style="display:none;">
                 <h3>Sélection des spécificités du tournois</h3>
+
+                <div class="div_formElem">
+                    <p>Nom du tournoi :</p>
+                    <input type="text" id="input_tournamentName" maxlength="60" value="Mon tournoi">
+                </div>
+
+                <div class="div_formElem">
+                    <p>Sport :</p>
+                    <select id="select_tournamentSport">
+                        <option value="Badminton">Badminton</option>
+                        <option value="TableTennis">Tennis de table</option>
+                        <option value="Others">Autre</option>
+                    </select>
+                </div>
 
                 <div class="div_formElem">
                     <p>Choisissez le type du tournois :</p>
@@ -220,6 +277,8 @@
             </div>
         </div>
 
+        <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
         <script src="script.js"></script>
+
     </body>
 </html>

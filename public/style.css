@@ -160,7 +160,40 @@ p, li, button {
 
 /*********************************************************/
 
-#creation {
+#userBar {
+    width: 100%;
+    height: 80px;
+    background: rgb(47, 47, 47);
+    position: fixed;
+    top: 0;
+    display: grid;
+    grid-template-columns: 1fr 6fr 2fr;
+}
+
+#left, #right {
+    display: flex;
+    align-items: center;
+}
+
+#btn_comeBack {
+    width: 50%;
+    margin-left: 20px;
+}
+
+#right {
+    justify-content: flex-end;
+    gap: 30px;
+}
+
+#userBarName {
+    color: white;
+}
+
+#btn_log {
+    margin-right: 20px;
+}
+
+#home {
     width: 60%;
     height: 35vh;
     background: white;
@@ -170,13 +203,13 @@ p, li, button {
     flex-direction: column;
 }
 
-#creation h1 {
+#home h1 {
     text-align: center;
     width: 100%;
     margin-bottom: 50px;
 }
 
-#creation button {
+#home button {
     margin: auto;
 }
 
