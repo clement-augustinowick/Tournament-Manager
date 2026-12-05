@@ -3,8 +3,7 @@
 //
 
 const user = {
-    state: "visitor",
-    name: "visitor"
+    state: "visitor"
 }
 
 const tournamentDescriptions = {
@@ -68,10 +67,12 @@ function showError(error) {
 const pages = ["home", "form_auth", "form_addTeams", "form_selectTournamentSpec", "tournament_research", "div_PLAY"];
 let currentPage = "home";
 let pageHistory = [];
+let afterAuthPage = null;
 const btn_comeBack = document.getElementById("btn_comeBack");
 
 function switchPages(_current, nextPage, { replace = false, reset = false } = {}){
-    if (currentPage == "home" && nextPage != "tournament_research" && !currentUser()){
+    if (nextPage === "form_addTeams" && !currentUser()) {
+        afterAuthPage = "form_addTeams";
         nextPage = "form_auth";
     }
 
@@ -85,7 +86,6 @@ function switchPages(_current, nextPage, { replace = false, reset = false } = {}
         pageHistory.push(currentPage);
     }
 
-    console.log("history: ", pageHistory);
     showPage(nextPage);
 }
 
@@ -97,11 +97,17 @@ function showPage(page){
     document.getElementById(page).style.display = "flex";
     btn_comeBack.style.display = page === "home" ? "none" : "";
     currentPage = page;
+
+    saveNavigation();
 }
 
 function goBack() {
     if (currentPage === "div_PLAY") {
         leaveTournament();
+    }
+
+    if (currentPage === "form_auth") {
+        afterAuthPage = null;
     }
 
     showPage(pageHistory.pop() ?? "home");
@@ -117,6 +123,45 @@ function leaveTournament() {
     user.state = "visitor";
 
     resetCreation();
+}
+
+const NAV_KEY = "navigation";
+
+function saveNavigation() {
+    try {
+        sessionStorage.setItem(NAV_KEY, JSON.stringify({ currentPage, pageHistory }));
+    } catch {
+        console.log("Aucune session trouvé.");
+    }
+}
+
+function restoreNavigation() {
+    let saved = null;
+
+    try {
+        saved = JSON.parse(sessionStorage.getItem(NAV_KEY));
+    } catch {
+        return;
+    }
+
+    if (!saved || !Array.isArray(saved.pageHistory)) return;
+
+    const restorable = ["home", "tournament_research"];
+    const history = saved.pageHistory.filter(p => restorable.includes(p));
+
+    if (location.hash.length > 1) {
+        if (saved.currentPage === "div_PLAY") {
+            pageHistory = history;
+            currentPage = "div_PLAY";
+        }
+        return;
+    }
+
+    if (saved.currentPage === "tournament_research") {
+        pageHistory = history;
+        showPage("tournament_research");
+        SearchTournament();
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -244,7 +289,7 @@ async function GetTournamentInfos() {
             method: "POST",
             body: JSON.stringify({
                 teams: state.teamsList,
-                name: document.getElementById("input_tournamentName").value.trim(),   // ← ajouté
+                name: document.getElementById("input_tournamentName").value.trim(),
                 sport: document.getElementById("select_tournamentSport").value,
                 tournamentType: select.value,
                 nbGame: document.getElementById("input_nbGame").valueAsNumber,
@@ -258,7 +303,7 @@ async function GetTournamentInfos() {
         tournamentId = result.id;
         location.hash = tournamentId;
 
-        switchPages("form_selectTournamentSpec", "div_PLAY")
+        switchPages("form_selectTournamentSpec", "div_PLAY", { reset: true });
 
         user.state = "administrator";
 
@@ -577,12 +622,8 @@ function ResetFilter(){
 }
 
 function displayResearchResults(tournaments) {
-    const container = document.getElementById("tournament_container");
+    const container = document.getElementById("card_container");
     container.innerHTML = "";
-
-    const title = document.createElement("h3");
-    title.textContent = "Résultats";
-    container.appendChild(title);
 
     if (tournaments.length === 0) {
         const empty = document.createElement("p");
@@ -593,15 +634,13 @@ function displayResearchResults(tournaments) {
 
     tournaments.forEach(t => {
         const card = document.createElement("button");
-        card.classList.add("btn", "btn_tournamentCard");
+        card.classList.add("btn_tournamentCard");
 
         const name = document.createElement("strong");
         name.textContent = t.name;
 
         const details = document.createElement("span");
-        details.textContent =
-            `${sportLabels[t.sport] ?? "Autre"} · par ${t.administratorName} · ` +
-            new Date(t.createdAt).toLocaleDateString("fr-FR");
+        details.textContent = `${sportLabels[t.sport] ?? "Sport non enregistré"} · ` + new Date(t.createdAt).toLocaleDateString("fr-FR");
 
         card.append(name, details);
         card.addEventListener("click", () => {
@@ -632,9 +671,11 @@ async function resumeFromUrl() {
     if (!id) return;
 
     try {
-        openTournament(id);
+        await openTournament(id);
     } catch (error) {
         history.replaceState(null, "", location.pathname + location.search);
+        pageHistory = [];
+        showPage("home");
         console.warn("Impossible de reprendre le tournoi :", error.message);
     }
 }
@@ -655,7 +696,7 @@ async function initAuth() {
 
         supabaseClient.auth.onAuthStateChange((_event, session) => {
             currentSession = session;
-            // updateUserBar();
+            updateUserBar();
         });
 
         updateUserBar();
@@ -665,11 +706,10 @@ async function initAuth() {
 }
 
 function updateUserBar() {
-    // const user = currentUser();
-    // const bar = document.getElementById("userBar");
+    const me = currentUser();
 
-    // document.getElementById("userBarName").textContent =
-    //     user ? (user.user_metadata?.name || user.email) : "";
+    document.getElementById("userBarName").textContent = me ? (me.email) : "visiteur";
+    document.getElementById("btn_log").textContent = me ? "Déconnexion" : "Connexion";
 }
 
 function showAuthForm() {
@@ -689,6 +729,16 @@ function setAuthMode(mode) {
         signup ? "Déjà un compte ? Se connecter" : "Pas de compte ? Créer un compte";
     document.getElementById("input_authPassword").autocomplete =
         signup ? "new-password" : "current-password";
+}
+
+function toggleAuth() {
+    if (currentUser()) {
+        LogOut();
+        return;
+    }
+
+    afterAuthPage = null;
+    switchPages(null, "form_auth");
 }
 
 function ToggleAuthMode() {
@@ -760,7 +810,18 @@ async function SubmitAuth() {
         updateUserBar();
 
         document.getElementById("input_authPassword").value = "";
-        switchPages("form_auth", "form_addTeams");
+        
+        if (afterAuthPage) {
+            const target = afterAuthPage;
+            afterAuthPage = null;
+            switchPages(null, target, { replace: true });
+        } else {
+            goBack();
+
+            if (currentPage === "div_PLAY" && tournamentId) {
+                await openTournament(tournamentId);
+            }
+        }
     } catch (error) {
         setAuthMessage(translateAuthError(error));
     } finally {
@@ -769,9 +830,31 @@ async function SubmitAuth() {
 }
 
 async function LogOut() {
-    await supabaseClient?.auth.signOut();
-    location.hash = "";
-    location.reload();
+    const button = document.getElementById("btn_log");
+    button.disabled = true;
+
+    try {
+        await supabaseClient?.auth.signOut();
+
+        currentSession = null;
+        updateUserBar();
+
+        pageHistory = pageHistory.filter(p => !["form_addTeams", "form_selectTournamentSpec", "form_auth"].includes(p));
+        saveNavigation();
+        if (currentPage === "div_PLAY" && tournamentId) {
+            CloseMatchOverlay();
+            await openTournament(tournamentId);
+            return;
+        }
+
+        if (currentPage === "form_addTeams" || currentPage === "form_selectTournamentSpec") {
+            resetCreation();
+            pageHistory = [];
+            showPage("home");
+        }
+    } finally {
+        button.disabled = false;
+    }
 }
 
 for (const id of ["input_authName", "input_authEmail", "input_authPassword"]) {
@@ -782,5 +865,5 @@ for (const id of ["input_authName", "input_authEmail", "input_authPassword"]) {
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-// goBack()
+restoreNavigation();
 initAuth().then(resumeFromUrl);
