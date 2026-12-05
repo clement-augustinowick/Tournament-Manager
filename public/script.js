@@ -70,7 +70,7 @@ let currentPage = "home";
 let pageHistory = [];
 const btn_comeBack = document.getElementById("btn_comeBack");
 
-function switchPages(currentPage, nextPage, { replace = false, reset = false } = {}){
+function switchPages(_current, nextPage, { replace = false, reset = false } = {}){
     if (currentPage == "home" && nextPage != "tournament_research" && !currentUser()){
         nextPage = "form_auth";
     }
@@ -85,6 +85,7 @@ function switchPages(currentPage, nextPage, { replace = false, reset = false } =
         pageHistory.push(currentPage);
     }
 
+    console.log("history: ", pageHistory);
     showPage(nextPage);
 }
 
@@ -575,7 +576,7 @@ function ResetFilter(){
     SearchTournament();
 }
 
-function displayTournamentResults(tournaments) {
+function displayResearchResults(tournaments) {
     const container = document.getElementById("tournament_container");
     container.innerHTML = "";
 
@@ -631,13 +632,7 @@ async function resumeFromUrl() {
     if (!id) return;
 
     try {
-        const result = await api(`/api/tournaments/${id}`);
-        state = result.state;
-        tournamentId = result.id;
-
-        switchPages("", "div_PLAY")
-        
-        displayTournament();
+        openTournament(id);
     } catch (error) {
         history.replaceState(null, "", location.pathname + location.search);
         console.warn("Impossible de reprendre le tournoi :", error.message);
@@ -787,5 +782,5 @@ for (const id of ["input_authName", "input_authEmail", "input_authPassword"]) {
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-goBack()
+// goBack()
 initAuth().then(resumeFromUrl);
