@@ -87,6 +87,13 @@ p, li, button {
 .div_formElem {
     width: 100%;
     height: auto;
+    display: flex;
+    gap: 2%;
+}
+
+.div_formElemAuth {
+    width: 100%;
+    height: auto;
     display: grid;
     grid-template-columns: 120px 1fr;
     gap: 2%;
@@ -95,6 +102,11 @@ p, li, button {
 
 .description {
     color: green;
+    font-size: 15px;
+}
+
+.error {
+    color: red;
     font-size: 15px;
 }
 
@@ -169,7 +181,7 @@ p, li, button {
     position: fixed;
     top: 0;
     display: grid;
-    grid-template-columns: 1fr 6fr 2fr;
+    grid-template-columns: 1fr 6fr 3fr;
 }
 
 #left, #right {
@@ -216,6 +228,10 @@ p, li, button {
     justify-content: center;
     gap: 30px;
     margin-top: 40px;
+}
+
+#btn_authSwitch {
+    white-space: pre-line;
 }
 
 /*********************************************************/
@@ -319,13 +335,14 @@ li {
 
 #form_selectTournamentSpec {
     width: 40%;
-    height: 70vh;
+    height: 80vh;
     background: white;
     border-radius: 35px;
     display: flex;
     flex-direction: column;
     gap: 4%;
     padding: 1%;
+    margin-top: 30px;
 }
 
 #form_selectTournamentSpec h3 {

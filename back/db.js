@@ -15,10 +15,10 @@ const supabase = createClient(url, key, { auth: {persistSession: false} });
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function createTournament(state, { name, sport, administrator } = {}){
+export async function createTournament(state, { name, sport, started_date, administrator } = {}){
     const { data, error } = await supabase
         .from("tournaments")
-        .insert({ state, name, sport, administrator })
+        .insert({ state, name, sport, started_date, administrator })
         .select("id")
         .single();
 
@@ -36,7 +36,7 @@ export async function getTournament(id){
 
     const { data, error } = await supabase
         .from("tournaments")
-        .select("state, sport, updated_at, administrator, profiles(name)")
+        .select("state, sport, started_date, administrator")
         .eq("id", id)
         .maybeSingle()
     
@@ -65,8 +65,8 @@ export async function saveTournamentState(id, state){
 export async function searchTournaments({ search = "", sport = "All", date = "" } = {}){
     let query = supabase
         .from("tournaments")
-        .select("id, name, sport, created_at, updated_at, profiles(name)")
-        .order("updated_at", { ascending: false })
+        .select("id, name, sport, started_date")
+        .order("started_date", { ascending: false })
         .limit(50);
 
     const cleanSearch = search.trim().replace(/[\\%_]/g, "\\$&");
@@ -79,9 +79,7 @@ export async function searchTournaments({ search = "", sport = "All", date = "" 
     }
 
     if (/^\d{4}-\d{2}-\d{2}$/.test(date)){
-        const start = new Date(`${date}T00:00:00.000Z`);
-        const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
-        query = query.gte("created_at", start.toISOString()).lt("created_at", end.toISOString());
+        query = query.eq("started_date", date);
     }
 
     const { data, error } = await query;
@@ -94,9 +92,7 @@ export async function searchTournaments({ search = "", sport = "All", date = "" 
         id: t.id,
         name: t.name,
         sport: t.sport,
-        createdAt: t.created_at,
-        updatedAt: t.updated_at,
-        administratorName: t.profiles?.name ?? "Inconnu"
+        started_date: t.started_date
     }));
 }
 

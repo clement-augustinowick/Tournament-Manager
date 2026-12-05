@@ -106,6 +106,10 @@ function goBack() {
         leaveTournament();
     }
 
+    if (currentPage === "form_addTeams"){
+        resetCreation();
+    }
+
     if (currentPage === "form_auth") {
         afterAuthPage = null;
     }
@@ -175,6 +179,21 @@ function resetCreation() {
     document.getElementById("input_teamName").value = `équipe${teamID}`;
     document.getElementById("btn_teamsValidation").disabled = true;
     DisplayTeamsList();
+
+    resetTournamentSpecForm();
+}
+
+function resetTournamentSpecForm() {
+    document.getElementById("input_tournamentName").value = "Mon tournoi";
+    document.getElementById("select_tournamentSport").value = "";
+    document.getElementById("input_dateTournament").value = "";
+    document.getElementById("input_nbGame").value = 1;
+    document.getElementById("input_nbGameSet").value = 1;
+    document.getElementById("input_nbSetPoint").value = 1;
+    document.getElementById("input_pointSpread").value = 1;
+
+    select.value = "RoundRobin";
+    select.dispatchEvent(new Event("change"));
 }
 
 document.getElementById("input_teamName").value = `équipe${teamID}`;
@@ -291,6 +310,7 @@ async function GetTournamentInfos() {
                 teams: state.teamsList,
                 name: document.getElementById("input_tournamentName").value.trim(),
                 sport: document.getElementById("select_tournamentSport").value,
+                date: document.getElementById("input_dateTournament").value,
                 tournamentType: select.value,
                 nbGame: document.getElementById("input_nbGame").valueAsNumber,
                 nbGameSet: document.getElementById("input_nbGameSet").valueAsNumber,
@@ -302,12 +322,10 @@ async function GetTournamentInfos() {
         state = result.state;
         tournamentId = result.id;
         location.hash = tournamentId;
-
-        switchPages("form_selectTournamentSpec", "div_PLAY", { reset: true });
-
         user.state = "administrator";
 
         displayTournament();
+        switchPages("form_selectTournamentSpec", "div_PLAY", { reset: true });
     } catch (error) {
         showError(error);
     }
@@ -594,7 +612,10 @@ function goToTournamentResearch() {
     SearchTournament();
 }
 
+let searchRequestId = 0;
+
 async function SearchTournament() {
+    const requestId = ++searchRequestId;
     const params = new URLSearchParams();
 
     const search = document.getElementById("search_input").value.trim();
@@ -607,6 +628,9 @@ async function SearchTournament() {
 
     try {
         const result = await api(`/api/tournaments?${params}`);
+
+        if (requestId !== searchRequestId) return;
+
         displayResearchResults(result.tournaments);
     } catch (error) {
         showError(error);
@@ -620,6 +644,30 @@ function ResetFilter(){
 
     SearchTournament();
 }
+
+function setupSearchListeners() {
+    const searchInput = document.getElementById("search_input");
+    const sportSelect = document.getElementById("select_sportName");
+    const dateInput = document.getElementById("input_date");
+
+    searchInput.addEventListener("input", () => {
+        if (searchInput.value.trim() === "") {
+            SearchTournament();
+        }
+    });
+
+    searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            SearchTournament();
+        }
+    });
+
+    document.getElementById("searchBtn").addEventListener("click", SearchTournament);
+    sportSelect.addEventListener("change", SearchTournament);
+    dateInput.addEventListener("change", SearchTournament);
+}
+
+setupSearchListeners();
 
 function displayResearchResults(tournaments) {
     const container = document.getElementById("card_container");
@@ -640,7 +688,7 @@ function displayResearchResults(tournaments) {
         name.textContent = t.name;
 
         const details = document.createElement("span");
-        details.textContent = `${sportLabels[t.sport] ?? "Sport non enregistré"} · ` + new Date(t.createdAt).toLocaleDateString("fr-FR");
+        details.textContent = `${sportLabels[t.sport] ?? "Sport non enregistré"} · ` + new Date(t.started_date).toLocaleDateString("fr-FR");
 
         card.append(name, details);
         card.addEventListener("click", () => {
@@ -723,10 +771,9 @@ function setAuthMode(mode) {
     const signup = mode === "signup";
 
     document.getElementById("authTitle").textContent = signup ? "Création de compte" : "Connexion";
-    document.getElementById("div_authName").style.display = signup ? "flex" : "none";
     document.getElementById("btn_authSubmit").textContent = signup ? "Créer mon compte" : "Se connecter";
     document.getElementById("btn_authSwitch").textContent =
-        signup ? "Déjà un compte ? Se connecter" : "Pas de compte ? Créer un compte";
+        signup ? 'Déjà un compte ?\nSe connecter' : "Pas de compte ?\nCréer un compte";
     document.getElementById("input_authPassword").autocomplete =
         signup ? "new-password" : "current-password";
 }
@@ -746,8 +793,10 @@ function ToggleAuthMode() {
     setAuthMessage("");
 }
 
-function setAuthMessage(text) {
-    document.getElementById("authMessage").textContent = text;
+function setAuthMessage(text, type = "error") {
+    const el = document.getElementById("authMessage");
+    el.textContent = text;
+    el.className = type;
 }
 
 function translateAuthError(error) {
@@ -767,17 +816,11 @@ async function SubmitAuth() {
         return;
     }
 
-    const name = document.getElementById("input_authName").value.trim();
     const email = document.getElementById("input_authEmail").value.trim();
     const password = document.getElementById("input_authPassword").value;
 
     if (!email || !password) {
         setAuthMessage("Email et mot de passe requis.");
-        return;
-    }
-
-    if (authMode === "signup" && !name) {
-        setAuthMessage("Choisissez un nom d'utilisateur.");
         return;
     }
 
@@ -789,15 +832,14 @@ async function SubmitAuth() {
         if (authMode === "signup") {
             const { data, error } = await supabaseClient.auth.signUp({
                 email,
-                password,
-                options: { data: { name } }
+                password
             });
 
             if (error) throw error;
 
             if (!data.session) {
                 setAuthMode("login");
-                setAuthMessage("Compte créé ! Confirmez votre adresse email, puis connectez-vous.");
+                setAuthMessage("Compte créé ! Confirmez votre adresse email, puis connectez-vous.", "description");
                 return;
             }
         } else {
@@ -857,7 +899,7 @@ async function LogOut() {
     }
 }
 
-for (const id of ["input_authName", "input_authEmail", "input_authPassword"]) {
+for (const id of ["input_authEmail", "input_authPassword"]) {
     document.getElementById(id).addEventListener("keydown", event => {
         if (event.key === "Enter") SubmitAuth();
     });

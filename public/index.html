@@ -39,25 +39,21 @@
             <div id="form_auth" style="display:none;">
                 <h3 id="authTitle">Connexion</h3>
 
-                <div id="div_authName" class="div_formElem" style="display:none;">
-                    <p>Nom d'utilisateur :</p>
-                    <input type="text" id="input_authName" autocomplete="nickname">
-                </div>
-
-                <div class="div_formElem">
+                <div class="div_formElemAuth">
                     <p>Email</p>
                     <input type="email" id="input_authEmail" autocomplete="email">
                 </div>
 
-                <div class="div_formElem">
+                <div class="div_formElemAuth">
                     <p>Mot de passe</p>
                     <input type="password" id="input_authPassword" minlength="6" autocomplete="current-password">
                 </div>
 
-                <p id="authMessage" class="description"></p>
+                <p id="authMessage" class="error"></p>
 
                 <div id="div_authButton">
-                    <button id="btn_authSwitch" class="btn" onclick="ToggleAuthMode()">Pas de compte ? Créer un compte</button>
+                    <button id="btn_authSwitch" class="btn" onclick="ToggleAuthMode()">Pas de compte ?
+                        Créer un compte</button>
                     <button id="btn_authSubmit" class="btn" onclick="SubmitAuth()">Se connecter</button>
                 </div>
             </div>
@@ -65,7 +61,7 @@
         <!------------------------------------------------------------------------------------------------------------->
 
             <div id="tournament_research" style="display:none;">
-                <h1>Recherchez un tournois</h1>
+                <h1>Rechercher un tournois</h1>
 
                 <div id="search-container">
                     <input type="text" id="search_input" placeholder="Nom du tournois">
@@ -140,10 +136,16 @@
                 <div class="div_formElem">
                     <p>Sport :</p>
                     <select id="select_tournamentSport">
+                        <option value=""></option>
                         <option value="Badminton">Badminton</option>
                         <option value="TableTennis">Tennis de table</option>
                         <option value="Others">Autre</option>
                     </select>
+                </div>
+
+                <div class="div_formElem">
+                    <p>la date du tournois :</p>
+                    <input type="date" id="input_dateTournament">
                 </div>
 
                 <div class="div_formElem">

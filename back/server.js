@@ -129,6 +129,7 @@ async function handler(req, res) {
             const id = await createTournament(state, {
                 name: body.name,
                 sport: body.sport,
+                started_date: body.date,
                 administrator: user.id
             });
             return sendJson(res, 200, { success: true, id, state });
