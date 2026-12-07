@@ -1,27 +1,37 @@
-// Tests d'intégration de back/server.js : un vrai serveur est lancé (port libre, dossier maison
-// temporaire, base de données EN MÉMOIRE : jamais de Supabase) et interrogé en HTTP. Les tests `todo` décrivent un comportement attendu que le
-// code actuel ne respecte pas encore (voir tests/Tournament.test.js pour la convention).
+// Tests d'intégration de back/server.js : un vrai serveur est lancé (port libre, base de données EN MÉMOIRE
+// et faux jetons d'authentification : jamais de Supabase) et interrogé en HTTP. 
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { defaultConfig, sampleTeams, startServer } from "./helpers/fixture.js";
+import {
+    SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, SUPABASE_URL,
+    authAs, defaultConfig, sampleTeams, startServer, userIdFor
+} from "./helpers/fixture.js";
 
 let s, id, state;
 beforeEach(async () => { s = await startServer(); id = null; state = null; });
 afterEach(async () => { await s.stop(); });
 
-async function setup(nbTeams = 4, config = {}) {
-    const r = await s.post("/api/tournament", { teams: sampleTeams(nbTeams), ...defaultConfig, ...config });
+// Deux comptes : alice crée les tournois, bob est un simple utilisateur connecté.
+const alice = authAs("alice");
+const bob = authAs("bob");
+
+// Crée un tournoi (par défaut en tant qu'alice, comme un utilisateur connecté dans le navigateur).
+async function setup(nbTeams = 4, config = {}, headers = alice) {
+    const r = await s.post("/api/tournament", { teams: sampleTeams(nbTeams), ...defaultConfig, ...config }, headers);
     if (r.json?.success) { id = r.json.id; state = r.json.state; }
     return r;
 }
 
 // Se comporte comme le navigateur : envoie l'identifiant du tournoi, et ne remplace l'état que si le serveur accepte.
-async function score(round, matchId, score1, score2) {
-    const r = await s.post(`/api/matches/${round}/${matchId}/score`, { id, score1, score2 });
+async function score(round, matchId, score1, score2, headers = alice) {
+    const r = await s.post(`/api/matches/${round}/${matchId}/score`, { id, score1, score2 }, headers);
     if (r.json?.success) state = r.json.state;
     return r;
 }
+
+const search = (query = "") => s.get(`/api/tournaments${query}`);
+const names = r => r.json.tournaments.map(t => t.name);
 
 describe("fichiers statiques", () => {
     it("GET / sert index.html", async () => {
@@ -147,7 +157,7 @@ describe("POST /api/teams", () => {
 
 describe("POST /api/tournament", () => {
     it("400 si aucune équipe n'a été enregistrée", async () => {
-        const r = await s.post("/api/tournament", defaultConfig);
+        const r = await s.post("/api/tournament", defaultConfig, alice);
         assert.equal(r.status, 400);
         assert.match(r.json.error, /au moins 3 équipes/);
     });
@@ -164,10 +174,11 @@ describe("POST /api/tournament", () => {
         assert.notEqual(a.json.id, b.json.id);
     });
 
-    it("un tournoi refusé n'est pas enregistré (pas d'id renvoyé)", async () => {
+    it("un tournoi refusé n'est pas enregistré (pas d'id renvoyé, rien dans la recherche)", async () => {
         const r = await setup(4, { nbSetPoint: 0 });
         assert.equal(r.status, 400);
         assert.equal(r.json.id, undefined);
+        assert.deepEqual((await search()).json.tournaments, []);
     });
 
     it("génère les rounds Round Robin", async () => {
@@ -289,7 +300,7 @@ describe("POST /api/matches/:round/:match/score", () => {
             { id: "pas-un-uuid", score1: 5, score2: 0 },
             { id: "00000000-0000-4000-8000-000000000000", score1: 5, score2: 0 }
         ]) {
-            const r = await s.post("/api/matches/1/1/score", body);
+            const r = await s.post("/api/matches/1/1/score", body, alice);
             assert.equal(r.status, 400);
             assert.match(r.json.error, /Tournois? introuvable/);
         }
@@ -321,12 +332,12 @@ describe("POST /api/matches/:round/:match/score", () => {
 
     it("404 si les identifiants ne sont pas numériques", async () => {
         await setup(4);
-        const r = await s.post("/api/matches/a/b/score", { id, score1: 5, score2: 0 });
+        const r = await s.post("/api/matches/a/b/score", { id, score1: 5, score2: 0 }, alice);
         assert.equal(r.status, 404);
     });
 
     it("GET sur cette route n'est pas un enregistrement de score (404 statique)", async () => {
-        const r = await s.get("/api/matches/1/1/score");
+        const r = await s.get("/api/matches/1/1/score", alice);
         assert.equal(r.status, 404);
     });
 });
@@ -425,4 +436,352 @@ describe("routage général", () => {
         const r = await s.post("/api/ranking", {}); // un autre client, sans id
         assert.equal(r.status, 400);
     });
+});
+
+/* ================================================================================================ */
+/* Authentification et droits                                                                       */
+/* ================================================================================================ */
+
+describe("authentification : création d'un tournoi", () => {
+    const body = () => ({ teams: sampleTeams(4), ...defaultConfig });
+
+    it("401 sans jeton", async () => {
+        const r = await s.post("/api/tournament", body());
+        assert.equal(r.status, 401);
+        assert.equal(r.json.success, false);
+        assert.match(r.json.error, /connecté/);
+    });
+
+    it("401 avec un jeton invalide ou un schéma d'autorisation inattendu", async () => {
+        for (const headers of [
+            { Authorization: "Bearer n-importe-quoi" },
+            { Authorization: "Bearer " },
+            { Authorization: "Bearer" },
+            { Authorization: "Basic dGVzdDp0ZXN0" },
+            { Authorization: authAs("alice").Authorization.replace("Bearer ", "") } // jeton sans « Bearer »
+        ]) {
+            const r = await s.post("/api/tournament", body(), headers);
+            assert.equal(r.status, 401, JSON.stringify(headers));
+        }
+    });
+
+    it("un refus d'authentification n'enregistre rien", async () => {
+        await s.post("/api/tournament", body());
+        assert.deepEqual((await search()).json.tournaments, []);
+    });
+
+    it("l'authentification est vérifiée AVANT le contenu : pas de détail de validation à un anonyme", async () => {
+        const r = await s.post("/api/tournament", { teams: [], tournamentType: "Nimporte" });
+        assert.equal(r.status, 401);
+        assert.doesNotMatch(r.json.error, /équipes|implémenté/);
+    });
+
+    it("avec un jeton valide, le tournoi est créé et rattaché à son créateur", async () => {
+        const r = await setup(4);
+        assert.equal(r.status, 200);
+        const record = (await s.get(`/api/tournaments/${r.json.id}`)).json;
+        assert.equal(record.administrator, userIdFor("alice"));
+    });
+
+    it("deux utilisateurs créent chacun leur tournoi, avec leur propre administrateur", async () => {
+        const a = await setup(3, {}, alice);
+        const b = await setup(3, {}, bob);
+        assert.equal((await s.get(`/api/tournaments/${a.json.id}`)).json.administrator, userIdFor("alice"));
+        assert.equal((await s.get(`/api/tournaments/${b.json.id}`)).json.administrator, userIdFor("bob"));
+    });
+
+    it("un administrateur fourni dans le corps est ignoré (on ne peut pas créer un tournoi au nom d'un autre)", async () => {
+        const r = await setup(3, { administrator: userIdFor("bob") }, alice);
+        assert.equal(r.status, 200);
+        assert.equal((await s.get(`/api/tournaments/${r.json.id}`)).json.administrator, userIdFor("alice"));
+    });
+});
+
+describe("authentification et droits : saisie des scores", () => {
+    it("401 sans jeton, et le tournoi reste intact", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        const r = await s.post(`/api/matches/1/${m.id}/score`, { id, score1: 5, score2: 0 });
+        assert.equal(r.status, 401);
+        assert.deepEqual((await s.get(`/api/tournaments/${id}`)).json.state, json.state);
+    });
+
+    it("401 avec un jeton invalide", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        const r = await s.post(`/api/matches/1/${m.id}/score`, { id, score1: 5, score2: 0 }, { Authorization: "Bearer faux" });
+        assert.equal(r.status, 401);
+    });
+
+    it("403 pour un utilisateur connecté qui n'est pas l'administrateur", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        const r = await score(1, m.id, 5, 0, bob);
+        assert.equal(r.status, 403);
+        assert.equal(r.json.success, false);
+        assert.match(r.json.error, /administrateur/);
+    });
+
+    it("un score refusé en 403 ne modifie ni le tournoi enregistré ni le classement", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 0, bob);
+        assert.deepEqual((await s.get(`/api/tournaments/${id}`)).json.state, json.state);
+        const ranking = (await s.post("/api/ranking", { id })).json.ranking;
+        assert.ok(ranking.every(t => t.nbVictory === 0 && t.nbSetWon === 0));
+    });
+
+    it("le droit est vérifié AVANT la validation du score (403 même pour un score invalide)", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        assert.equal((await score(1, m.id, 5, 5, bob)).status, 403);
+    });
+
+    it("l'administrateur d'un tournoi n'a aucun droit sur celui d'un autre", async () => {
+        const a = await setup(3, {}, alice);
+        const mA = a.json.state.matches[0].matches[0];
+        const idA = a.json.id;
+        await setup(3, {}, bob); // tournoi de bob : bob est administrateur de celui-ci seulement
+
+        const r = await s.post(`/api/matches/1/${mA.id}/score`, { id: idA, score1: 5, score2: 0 }, bob);
+        assert.equal(r.status, 403);
+    });
+
+    it("l'administrateur peut saisir les scores de son tournoi", async () => {
+        const { json } = await setup(4);
+        const m = json.state.matches[0].matches[0];
+        assert.equal((await score(1, m.id, 5, 0, alice)).status, 200);
+    });
+
+    it("après un refus 403, l'administrateur peut toujours jouer normalement", async () => {
+        const { json } = await setup(4, { nbGameSet: 2 });
+        const m = json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 0, bob);
+        assert.equal((await score(1, m.id, 5, 0, alice)).status, 200);
+        assert.equal((await score(1, m.id, 5, 0, alice)).status, 200);
+    });
+});
+
+describe("lecture publique (sans connexion)", () => {
+    it("n'importe qui peut consulter un tournoi, son classement et la liste des tournois", async () => {
+        await setup(3);
+        assert.equal((await s.get(`/api/tournaments/${id}`)).status, 200);
+        assert.equal((await s.post("/api/ranking", { id })).status, 200);
+        assert.equal((await search()).status, 200);
+    });
+
+    it("la création d'équipes (simple validation, rien n'est enregistré) reste accessible sans jeton", async () => {
+        assert.equal((await s.post("/api/teams", { teams: sampleTeams(3) })).status, 200);
+    });
+
+    it("un jeton invalide n'empêche pas la lecture publique", async () => {
+        await setup(3);
+        const r = await s.get(`/api/tournaments/${id}`, { Authorization: "Bearer faux" });
+        assert.equal(r.status, 200);
+    });
+});
+
+/* ================================================================================================ */
+/* /api/config                                                                                      */
+/* ================================================================================================ */
+
+describe("GET /api/config", () => {
+    it("fournit l'URL et la clé PUBLIABLE de Supabase au navigateur", async () => {
+        const r = await s.get("/api/config");
+        assert.equal(r.status, 200);
+        assert.equal(r.json.success, true);
+        assert.equal(r.json.supabaseUrl, SUPABASE_URL);
+        assert.equal(r.json.supabasePublishableKey, SUPABASE_PUBLISHABLE_KEY);
+    });
+
+    it("ne divulgue JAMAIS la clé secrète (ni dans la configuration, ni dans les fichiers servis)", async () => {
+        const responses = [
+            await s.get("/api/config"),
+            await s.get("/"),
+            await s.get("/script.js"),
+            await s.get("/style.css"),
+            await s.get("/api/tournaments")
+        ];
+        for (const r of responses) {
+            assert.ok(!r.text.includes(SUPABASE_SECRET_KEY), "la clé secrète apparaît dans une réponse");
+        }
+        assert.deepEqual(
+            Object.keys((await s.get("/api/config")).json).sort(),
+            ["success", "supabasePublishableKey", "supabaseUrl"]
+        );
+    });
+
+    it("POST sur /api/config → 404 JSON", async () => {
+        const r = await s.post("/api/config", {});
+        assert.equal(r.status, 404);
+    });
+});
+
+/* ================================================================================================ */
+/* Recherche de tournois                                                                            */
+/* ================================================================================================ */
+
+describe("GET /api/tournaments (recherche)", () => {
+    it("liste vide au départ", async () => {
+        const r = await search();
+        assert.equal(r.status, 200);
+        assert.equal(r.json.success, true);
+        assert.deepEqual(r.json.tournaments, []);
+    });
+
+    it("renvoie uniquement id, name, sport et started_date (jamais l'état ni l'administrateur)", async () => {
+        await setup(3, { name: "Open d'été", sport: "Badminton", date: "2026-07-14" });
+        const [t] = (await search()).json.tournaments;
+        assert.deepEqual(Object.keys(t).sort(), ["id", "name", "sport", "started_date"]);
+        assert.equal(t.id, id);
+        assert.equal(t.name, "Open d'été");
+        assert.equal(t.sport, "Badminton");
+        assert.equal(t.started_date, "2026-07-14");
+    });
+
+    describe("filtres", () => {
+        beforeEach(async () => {
+            await setup(3, { name: "Open de Casablanca", sport: "Badminton", date: "2026-05-01" });
+            await setup(3, { name: "Coupe du Maroc", sport: "TableTennis", date: "2026-06-15" });
+            await setup(3, { name: "Open de Rabat", sport: "TableTennis", date: "2026-06-15" });
+            await setup(3, { name: "100% fun_day", sport: "Others", date: "2026-07-01" });
+        });
+
+        it("sans filtre : tout, du plus récent au plus ancien", async () => {
+            const r = await search();
+            assert.deepEqual(names(r), ["100% fun_day", "Open de Rabat", "Coupe du Maroc", "Open de Casablanca"]);
+        });
+
+        it("par nom, sans tenir compte de la casse", async () => {
+            assert.deepEqual(names(await search("?search=OPEN")).sort(), ["Open de Casablanca", "Open de Rabat"]);
+            assert.deepEqual(names(await search("?search=coupe")), ["Coupe du Maroc"]);
+        });
+
+        it("le nom est cherché n'importe où dans le titre", async () => {
+            assert.deepEqual(names(await search("?search=rabat")), ["Open de Rabat"]);
+        });
+
+        it("par sport", async () => {
+            assert.deepEqual(names(await search("?sport=Badminton")), ["Open de Casablanca"]);
+            assert.equal((await search("?sport=TableTennis")).json.tournaments.length, 2);
+        });
+
+        it("« All » ou un sport vide ne filtre pas", async () => {
+            assert.equal((await search("?sport=All")).json.tournaments.length, 4);
+            assert.equal((await search("?sport=")).json.tournaments.length, 4);
+        });
+
+        it("par date exacte", async () => {
+            assert.equal((await search("?date=2026-06-15")).json.tournaments.length, 2);
+            assert.deepEqual((await search("?date=2026-01-01")).json.tournaments, []);
+        });
+
+        it("une date mal formée est ignorée (pas d'erreur)", async () => {
+            for (const bad of ["demain", "2026-6-1", "2026-06-15' OR '1'='1", "15/06/2026"]) {
+                const r = await search(`?date=${encodeURIComponent(bad)}`);
+                assert.equal(r.status, 200, bad);
+                assert.equal(r.json.tournaments.length, 4, bad);
+            }
+        });
+
+        it("les filtres se combinent", async () => {
+            assert.deepEqual(names(await search("?search=open&sport=TableTennis&date=2026-06-15")), ["Open de Rabat"]);
+            assert.deepEqual((await search("?search=open&sport=Badminton&date=2026-06-15")).json.tournaments, []);
+        });
+
+        it("les caractères % et _ sont cherchés littéralement (pas comme des jokers)", async () => {
+            assert.deepEqual(names(await search("?search=100%25")), ["100% fun_day"]);
+            assert.deepEqual(names(await search("?search=fun_day")), ["100% fun_day"]);
+            assert.deepEqual((await search("?search=%25")).json.tournaments.map(t => t.name), ["100% fun_day"]);
+            assert.deepEqual((await search("?search=_")).json.tournaments.map(t => t.name), ["100% fun_day"]);
+        });
+
+        it("aucun résultat : liste vide, pas une erreur", async () => {
+            const r = await search("?search=zzzzzz");
+            assert.equal(r.status, 200);
+            assert.deepEqual(r.json.tournaments, []);
+        });
+
+        it("un texte de recherche fait uniquement d'espaces ne filtre pas", async () => {
+            assert.equal((await search("?search=%20%20")).json.tournaments.length, 4);
+        });
+    });
+
+    it("limite le résultat à 50 tournois", async () => {
+        for (let i = 0; i < 52; i++) {
+            await s.post("/api/tournament",
+                { teams: sampleTeams(3), ...defaultConfig, name: `T${i}`, sport: "Others", date: "2026-01-01" }, alice);
+        }
+        assert.equal((await search()).json.tournaments.length, 50);
+    });
+});
+
+/* ================================================================================================ */
+/* Métadonnées du tournoi (nom, sport, date) : le serveur ne fait pas confiance au navigateur.       */
+/* ================================================================================================ */
+
+describe("métadonnées du tournoi", () => {
+    it("le nom, le sport et la date saisis sont conservés", async () => {
+        await setup(3, { name: "Mon tournoi", sport: "TableTennis", date: "2026-12-24" });
+        const [t] = (await search()).json.tournaments;
+        assert.equal(t.name, "Mon tournoi");
+        assert.equal(t.sport, "TableTennis");
+        assert.equal(t.started_date, "2026-12-24");
+    });
+
+    it("un tournoi créé sans sport ni date est accepté (champs facultatifs du formulaire)", async () => {
+        const r = await setup(3, { name: "Sans détails", sport: "", date: "" });
+        assert.equal(r.status, 200);
+    });
+
+    it("sans date (vide, absente ou null), la date du jour est enregistrée", async () => {
+        const isoDay = d => d.toISOString().slice(0, 10);
+        for (const date of ["", "   ", undefined, null]) {
+            const before = isoDay(new Date());
+            const r = await setup(3, { name: "Sans date", date });
+            const after = isoDay(new Date());
+            assert.equal(r.status, 200, String(date));
+
+            const { started_date } = (await search("?search=Sans%20date")).json.tournaments[0];
+            assert.ok(started_date === before || started_date === after, `${JSON.stringify(date)} -> ${started_date}`);
+            assert.match(started_date, /^\d{4}-\d{2}-\d{2}$/);
+            await s.stop(); s = await startServer(); // base vide pour la suite de la boucle
+        }
+    });
+
+    it("une date renseignée n'est pas remplacée par celle du jour", async () => {
+        await setup(3, { name: "Datée", date: "2020-01-31" });
+        assert.equal((await search()).json.tournaments[0].started_date, "2020-01-31");
+    });
+
+    it("une date invalide devrait être refusée (400)",
+        async () => {
+            for (const date of ["demain", "2026-13-45", "2026-02-30"]) {
+                const r = await setup(3, { name: "X", date });
+                assert.equal(r.status, 400, date);
+            }
+        });
+
+    it("un nom vide devrait être refusé ou remplacé (une carte sans titre est inutilisable dans la recherche)",
+        async () => {
+            const r = await setup(3, { name: "   " });
+            if (r.status === 200) {
+                const [t] = (await search()).json.tournaments;
+                assert.ok(String(t.name ?? "").trim().length > 0);
+            } else {
+                assert.equal(r.status, 400);
+            }
+        });
+
+    it("un nom de plus de 60 caractères devrait être refusé (maxlength seulement côté navigateur)",
+        async () => {
+            const r = await setup(3, { name: "x".repeat(61) });
+            assert.equal(r.status, 400);
+        });
+
+    it("un sport hors liste devrait être refusé",
+        async () => {
+            const r = await setup(3, { name: "X", sport: "Football" });
+            assert.equal(r.status, 400);
+        });
 });

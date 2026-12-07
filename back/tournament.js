@@ -57,7 +57,7 @@ export class Tournament {
         const teamsList = teams.map((team, index) => ({
             ...defaultTeam,
             name: names[index],
-            teamNumber: Number(team.teamNumber) || index + 1
+            teamNumber: Number.isInteger(Number(team.teamNumber)) && Number(team.teamNumber) >= 1 ? Number(team.teamNumber) : index + 1
         }));
 
         const numbers = teamsList.map(team => team.teamNumber);
@@ -252,7 +252,7 @@ export class Tournament {
         score1 = Number(score1);
         score2 = Number(score2);
 
-        if (!Number.isFinite(score1) || !Number.isFinite(score2) || score1 < 0 || score2 < 0) {
+        if (!Number.isInteger(score1) || !Number.isInteger(score2) || score1 < 0 || score2 < 0) {
             throw new Error("Score invalide.");
         }
 

@@ -1,6 +1,3 @@
-// Utilitaires partagés : lance une vraie instance de back/server.js dans un dossier
-// temporaire, sur un port libre, avec un dossier "maison" factice pour que les
-// sauvegardes (~/Downloads) n'écrivent jamais dans votre vrai dossier Téléchargements.
 
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -19,6 +16,17 @@ export function sampleTeams(n = 4) {
         teamNumber: i + 1
     }));
 }
+
+// Faux jeton accepté par memoryDb.getUserFromToken : "test-token:<email>" => utilisateur "user-<email>".
+export const tokenFor = email => `test-token:${email}`;
+export const userIdFor = email => `user-${email}`;
+export const authAs = email => ({ Authorization: `Bearer ${tokenFor(email)}` });
+
+// Valeurs factices des variables d'environnement lues par /api/config.
+// La clé SECRÈTE ne doit jamais sortir du serveur : plusieurs tests le vérifient.
+export const SUPABASE_URL = "https://projet-test.supabase.test";
+export const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_clef_publique_de_test";
+export const SUPABASE_SECRET_KEY = "sb_secret_CLEF_SECRETE_DE_TEST";
 
 export const defaultConfig = {
     tournamentType: "RoundRobin",
@@ -56,13 +64,20 @@ export async function startServer() {
     await mkdir(path.join(tmp, "public-evil"));
     await writeFile(path.join(tmp, "public-evil", "secret.txt"), "SECRET");
 
-    // Le port 3000 est codé en dur dans server.js : on le rend configurable
-    // dans la COPIE de test uniquement (votre fichier n'est pas modifié).
     const serverPath = path.join(tmp, "back", "server.js");
 
     const port = await freePort();
     const child = spawn(process.execPath, [serverPath], {
-        env: { ...process.env, PORT: String(port), HOME: home, USERPROFILE: home },
+        env: {
+            ...process.env,
+            PORT: String(port),
+            HOME: home,
+            USERPROFILE: home,
+            SUPABASE_URL,
+            SUPABASE_PUBLISHABLE_KEY,
+            SUPABASE_SECRET_KEY,
+            VERCEL: ""
+        },
         stdio: ["ignore", "pipe", "pipe"]
     });
 
@@ -76,7 +91,7 @@ export async function startServer() {
             if (String(d).includes("localhost")) resolve();
         });
         child.on("exit", c => reject(new Error(`Serveur arrêté (code ${c}) : ${stderr}`)));
-        setTimeout(() => reject(new Error("Le serveur n'a pas démarré à temps")), 8000);
+        setTimeout(() => reject(new Error("Le serveur n'a pas démarré à temps")), 30000);
     });
 
     const baseUrl = `http://127.0.0.1:${port}`;
@@ -109,7 +124,6 @@ export async function startServer() {
     return {
         baseUrl,
         home,
-        downloads: path.join(home, "Downloads"),
         request,
         raw,
         get: (u, h) => request("GET", u, undefined, h),

@@ -1,8 +1,3 @@
-// Tests unitaires de la classe Tournament (aucune dépendance : node:test intégré).
-//
-// Convention : un test marqué `todo` décrit le comportement ATTENDU alors que le code actuel
-// a un défaut. Il est exécuté mais ne fait pas échouer la suite ; il apparaît comme "# TODO".
-// Quand vous corrigez le code, supprimez simplement l'option `todo` du test.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -650,7 +645,7 @@ describe("Tournament.addSet() - round courant", () => {
         assert.equal(t.currentRound, 1);
     });
 
-    it("BUG: un round inexistant ne doit pas modifier le round courant", () => {
+    it("un round inexistant ne modifie pas le round courant", () => {
         const t = makeTournament(4);
         assert.throws(() => t.addSet(99, 1, 5, 0), /Round introuvable/);
         assert.equal(t.currentRound, 1);
@@ -658,7 +653,7 @@ describe("Tournament.addSet() - round courant", () => {
         assert.equal(t.currentRound, 1);
     });
 
-    it("BUG: un fichier chargé avec un round hors limites devrait revenir à un round existant", () => {
+    it("un fichier chargé avec un round hors limites revient à un round existant", () => {
         const data = makeTournament(4).getState();
         data.currentRound = 99;
         const t = new Tournament();
@@ -822,4 +817,72 @@ describe("Tournament.loadState()", () => {
         const t = new Tournament();
         assert.throws(() => t.loadState(data));
     });
+});
+
+/* ================================================================================================ */
+/* Intégrité : ce que le serveur enregistre doit toujours pouvoir être rechargé                      */
+/* ================================================================================================ */
+
+const roundTrip = t => new Tournament().loadState(JSON.parse(JSON.stringify(t.getState())));
+
+describe("Tournament - cohérence entre setTeams/addSet et loadState", () => {
+    // Le serveur enregistre getState() en base puis le recharge avec loadState() à CHAQUE score.
+    // Un état accepté à la création mais refusé au rechargement rend le tournoi définitivement injouable.
+
+    it("un tournoi tout juste configuré est rechargeable", () => {
+        assert.doesNotThrow(() => roundTrip(makeTournament(5)));
+    });
+
+    it("un tournoi en cours de jeu est rechargeable à chaque étape", () => {
+        const t = makeTournament(4, { nbGameSet: 2 });
+        for (const round of t.matches) {
+            for (const m of round.matches) {
+                for (let i = 0; i < 2; i++) {
+                    t.addSet(round.id, m.id, 5, i);
+                    assert.doesNotThrow(() => roundTrip(t));
+                }
+            }
+        }
+    });
+
+    it("des numéros d'équipes entiers, même négatifs ou avec des trous, sont rechargeables", () => {
+        const t = new Tournament();
+        t.setTeams([{ name: "A", teamNumber: 7 }, { name: "B", teamNumber: 2 }, { name: "C", teamNumber: 40 }]);
+        t.configure(defaultConfig);
+        assert.doesNotThrow(() => roundTrip(t));
+    });
+
+    for (const bad of [1.5, Infinity, -Infinity]) {
+        it(`un teamNumber ${bad} devrait être refusé ou corrigé dès setTeams (sinon le tournoi ne se recharge plus)`,
+            () => {
+                const t = new Tournament();
+                let accepted = true;
+                try { t.setTeams([{ name: "A", teamNumber: bad }, { name: "B" }, { name: "C" }]); } catch { accepted = false; }
+                if (accepted) {
+                    t.configure(defaultConfig);
+                    assert.doesNotThrow(() => roundTrip(t));
+                }
+            });
+    }
+});
+
+describe("Tournament.addSet() - scores entiers", () => {
+    // Un <input type=number> permet de taper 6.5 : le serveur doit refuser tout score qui n'est pas un entier.
+    const config = { nbGameSet: 3, nbSetPoint: 5, pointSpread: 2 };
+
+    it("accepte des scores entiers", () => {
+        const t = makeTournament(4, config);
+        assert.doesNotThrow(() => t.addSet(1, allMatches(t)[0].id, 7, 5));
+    });
+
+    for (const [s1, s2] of [[6.5, 4.5], [5.5, 0], [5, 0.5], [7, 4.99]]) {
+        it(`refuse le score décimal ${s1}-${s2}`,
+            () => {
+                const t = makeTournament(4, config);
+                const m = allMatches(t)[0];
+                assert.throws(() => t.addSet(1, m.id, s1, s2), /Score invalide/);
+                assert.equal(m.set.length, 0);
+                assert.ok(t.teamsList.every(x => x.goalAverage === 0));
+            });
+    }
 });
