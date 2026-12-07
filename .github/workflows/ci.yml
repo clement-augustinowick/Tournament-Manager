@@ -36,7 +36,7 @@ jobs:
       - name: Installer les navigateurs Playwright
         run: npx playwright install --with-deps chromium
 
-      - run: npm run test:e2e
+      - run: npm run test
 
       - name: Sauvegarder le rapport Playwright
         if: ${{ !cancelled() }}

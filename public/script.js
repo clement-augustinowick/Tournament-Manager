@@ -303,7 +303,7 @@ async function GetTournamentInfos() {
         return;
     }
 
-    const sportName = document.getElementById("select_tournamentSport").value;
+    let sportName = document.getElementById("select_tournamentSport").value;
     if (sportName === "") sportName = "Others";
 
     try {
