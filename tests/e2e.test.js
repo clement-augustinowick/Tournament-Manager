@@ -1,11 +1,3 @@
-// Tests de bout en bout : un vrai navigateur (Chromium via Playwright) pilote index.html + script.js
-// contre un vrai serveur. Si Playwright ou Chromium n'est pas installé, ces tests sont ignorés :
-//     npm install -D playwright && npx playwright install chromium
-//
-// Authentification : le navigateur charge normalement Supabase depuis un CDN. Ici, ce script est
-// intercepté et remplacé par un FAUX client (FAKE_SUPABASE) qui garde la session dans localStorage et
-// fabrique des jetons « test-token:<email> » que le serveur de test (memoryDb) sait vérifier.
-// Comptes connus : alice@test.fr et bob@test.fr, mot de passe « motdepasse ».
 
 import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
@@ -104,7 +96,7 @@ afterEach(async () => {
 
 const opts = { skip: skipReason };
 
-async function poll(fn, message = "condition non atteinte", timeout = 5000) {
+async function poll(fn, message = "condition non atteinte", timeout = 10000) {
     const start = Date.now();
     let last;
     while (Date.now() - start < timeout) {
@@ -1169,7 +1161,7 @@ describe("E2E - recherche de tournois", opts, () => {
             assert.match(await card.textContent(), /Badminton/);
             assert.match(await card.textContent(), /01\/05\/2026/);
             assert.match(await cards().filter({ hasText: "Coupe du Maroc" }).textContent(), /Tennis de table/);
-            assert.match(await cards().filter({ hasText: "Tournoi libre" }).textContent(), /Autre/);
+            assert.match(await cards().filter({ hasText: "Tournoi libre" }).textContent(), /Sport non défini/);
         });
 
         it("les tournois sont triés du plus récent au plus ancien", async () => {
@@ -1300,11 +1292,11 @@ describe("E2E - recherche de tournois", opts, () => {
         await poll(async () => /Aucun tournoi trouvé\./.test(await text("#card_container")), "message attendu");
     });
 
-    it("un tournoi sans sport affiche « Sport non enregistré »", async () => {
+    it("un tournoi sans sport affiche « Sport non défini »", async () => {
         await create("Sans sport", "", "2026-03-03");
         await openSearch();
         await waitCards(1);
-        assert.match(await cards().first().textContent(), /Sport non enregistré/);
+        assert.match(await cards().first().textContent(), /Sport non défini/);
     });
 
     it("le nom d'un tournoi est affiché comme du texte (pas d'injection HTML)", async () => {

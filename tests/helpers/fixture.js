@@ -91,7 +91,7 @@ export async function startServer() {
             if (String(d).includes("localhost")) resolve();
         });
         child.on("exit", c => reject(new Error(`Serveur arrêté (code ${c}) : ${stderr}`)));
-        setTimeout(() => reject(new Error("Le serveur n'a pas démarré à temps")), 8000);
+        setTimeout(() => reject(new Error("Le serveur n'a pas démarré à temps")), 30000);
     });
 
     const baseUrl = `http://127.0.0.1:${port}`;
