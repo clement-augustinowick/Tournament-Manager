@@ -31,7 +31,7 @@ export async function createTournament(state, { name, sport, started_date, admin
 
 export async function getTournament(id){
     if (!UUID_REGEX.test(String(id))){
-        throw new Error("Tournois introuvable!.")
+        throw new Error("Tournois introuvable.")
     }
 
     const { data, error } = await supabase

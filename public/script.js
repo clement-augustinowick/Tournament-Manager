@@ -303,14 +303,17 @@ async function GetTournamentInfos() {
         return;
     }
 
+    const sportName = document.getElementById("select_tournamentSport").value;
+    if (sportName === "") sportName = "Others";
+
     try {
         const result = await api("/api/tournament", {
             method: "POST",
             body: JSON.stringify({
                 teams: state.teamsList,
                 name: document.getElementById("input_tournamentName").value.trim(),
-                sport: document.getElementById("select_tournamentSport").value,
-                date: document.getElementById("input_dateTournament").value,
+                sport: sportName,
+                date: document.getElementById("input_dateTournament").value || todayLocalISO(),
                 tournamentType: select.value,
                 nbGame: document.getElementById("input_nbGame").valueAsNumber,
                 nbGameSet: document.getElementById("input_nbGameSet").valueAsNumber,
@@ -669,6 +672,18 @@ function setupSearchListeners() {
 
 setupSearchListeners();
 
+// Affiche AAAA-MM-JJ en JJ/MM/AAAA sans passer par Date (évite le décalage de fuseau horaire).
+function todayLocalISO() {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function formatTournamentDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : "Date non renseignée";
+}
+
 function displayResearchResults(tournaments) {
     const container = document.getElementById("card_container");
     container.innerHTML = "";
@@ -688,7 +703,8 @@ function displayResearchResults(tournaments) {
         name.textContent = t.name;
 
         const details = document.createElement("span");
-        details.textContent = `${sportLabels[t.sport] ?? "Sport non enregistré"} · ` + new Date(t.started_date).toLocaleDateString("fr-FR");
+        const sportName = sportLabels[t.sport] != "Autre" ? sportLabels[t.sport] : "Sport non défini";
+        details.textContent = `${sportName ?? "Sport non défini"} · ` + formatTournamentDate(t.started_date);
 
         card.append(name, details);
         card.addEventListener("click", () => {

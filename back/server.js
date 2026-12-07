@@ -94,6 +94,37 @@ async function serveStatic(req, res) {
     }
 }
 
+const SPORTS = ["", "Badminton", "TableTennis", "Others"];
+const MAX_NAME_LENGTH = 60;
+
+function isRealDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return false;
+
+    const [, y, m, d] = match.map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+function validateMetadata(body) {
+    const name = String(body.name ?? "").trim() || "Mon tournoi";
+    if (name.length > MAX_NAME_LENGTH) {
+        throw httpError(400, `Le nom du tournoi ne peut pas dépasser ${MAX_NAME_LENGTH} caractères.`);
+    }
+
+    const sport = body.sport == null ? "" : String(body.sport);
+    if (!SPORTS.includes(sport)) {
+        throw httpError(400, "Sport invalide.");
+    }
+
+    const rawDate = body.date == null ? "" : String(body.date).trim();
+    if (rawDate && !isRealDate(rawDate)) {
+        throw httpError(400, "Date invalide (format attendu : AAAA-MM-JJ).");
+    }
+
+    return { name, sport, started_date: rawDate || new Date().toISOString().slice(0, 10) };
+}
+
 function buildTournament(state) {
     const tournament = new Tournament();
     tournament.loadState(state);
@@ -125,13 +156,9 @@ async function handler(req, res) {
             const tournament = new Tournament();
             tournament.setTeams(body.teams);
             tournament.configure(body);
+            const metadata = validateMetadata(body);
             const state = tournament.getState();
-            const id = await createTournament(state, {
-                name: body.name,
-                sport: body.sport,
-                started_date: body.date,
-                administrator: user.id
-            });
+            const id = await createTournament(state, { ...metadata, administrator: user.id });
             return sendJson(res, 200, { success: true, id, state });
         }
 
