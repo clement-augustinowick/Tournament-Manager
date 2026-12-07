@@ -1,5 +1,3 @@
-// Validation en profondeur de loadState() : un fichier de tournoi abîmé ou modifié à la main
-// doit être refusé au chargement, avec un message clair, plutôt que de planter plus tard.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
