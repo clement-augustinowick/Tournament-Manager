@@ -8,8 +8,9 @@
         <title>Mon gestionnaire de tournois</title>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width">
-        <link rel="stylesheet" href="style.css">
+        <link rel="stylesheet" href="style/style.css">
     </head>
+
     <body>
         <div class="container">
 
@@ -154,12 +155,12 @@
                     <p>Choisissez le type du tournois :</p>
                     <select name="tournamentType" id="select_tournamentType">
                         <option value="RoundRobin">Round Robin</option>
-                        <option value="NombreDeParties">Tournois en nombre de parties par équipes</option>
                         <option value="SimpleKO">Simple KO</option>
-                        <option value="DoubleKO">Double KO</option>
-                        <option value="TournoisSuisse">Tournois Suisse</option>
-                        <option value="TournoisPoule">Tournois en poule</option>
-                        <option value="TournoisPouleTableau">Tournois en poule + simple KO</option>
+                        <!-- <option value="NombreDeParties">Tournois en nombre de parties par équipes</option> -->
+                        <!-- <option value="DoubleKO">Double KO</option> -->
+                        <!-- <option value="TournoisSuisse">Tournois Suisse</option> -->
+                        <!-- <option value="TournoisPoule">Tournois en poule</option> -->
+                        <!-- <option value="TournoisPouleTableau">Tournois en poule + simple KO</option> -->
                     </select>
                 </div>
 
@@ -191,60 +192,7 @@
         <!------------------------------------------------------------------------------------------------------------->
 
             <div id="div_PLAY" style="display:none;">
-                <div id="div_teamScore" class="div_matches">
-                    <h3>PANNEAU DES SCORES</h3>
-
-                    <div id="div_scorePanelTitle">
-                        <div class="div_scoreTeam">
-
-                            <div class="div_panelTeamName">
-                                <h5>Equipes</h5>
-                            </div>
-
-                            <div class="div_panelTeamStat">
-                                <h5>Victoire</h5>
-                            </div>
-
-                            <div class="div_panelTeamStat">
-                                <h5>Set/Manche<br>gagné</h5>
-                            </div>
-
-                            <div class="div_panelTeamStat">
-                                <h5>Goal<br>Average</h5>
-                            </div>
-
-                        </div>
-                    </div>
-
-                    <div id="div_scorePanel"></div>
-
-                    <button id="btn_calculRank" class="btn" onclick="CalculateRanking()">Afficher le classement</button>
-                </div>
-
-                <div id="overlayRank" class="overlay" style="display:none;">
-                    <div id="div_overlayRank" class="div_overlayMatch">
-                    
-                        <div class="overlayHeader">
-                            <h3 style="text-align: center;">Classement</h3>
-                            <button class="btn_closeOverlay" onclick="CloseRankOverlay()">✖</button>
-                        </div>
-
-                        <div id="div_rankList"></div>
-
-                    </div>
-                </div>
-
-                <div id="div_roundsMatches" class="div_matches">
-
-                    <h3>LISTE DES MATCHES</h3>
-
-                    <div id="div_roundContent">
-                        <button class="btn btn_navigation" onclick="PreviousRound()"><</button>
-                        <div id="div_rounds"></div>
-                        <button class="btn btn_navigation" onclick="NextRound()">></button>
-                    </div>
-
-                </div>
+                <div id="tournamentView"></div>
 
                 <div id="overlayInputResult" class="overlay" style="display:none;">
 
@@ -290,8 +238,13 @@
         </div>
 
         <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-        <script src="sportRules.js"></script>
-        <script src="script.js"></script>
+        <script src="script/sportRules.js"></script>
+        <script src="script/script.js"></script>
+        <script src="script/auth.js"></script>
+        <script src="script/creation.js"></script>
+        <script src="script/search.js"></script>
+        <script src="script/matchOverlay.js"></script>
+        <script src="script/tournaments/roundRobin.js"></script>
 
     </body>
 </html>
