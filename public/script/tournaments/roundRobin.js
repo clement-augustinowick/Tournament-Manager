@@ -82,7 +82,7 @@
         container.replaceChildren(...state.matches.map((round, index) => {
             const matchButtons = round.matches.map(match =>
                 el("button", {
-                    className: "btn_roundMatche",
+                    className: "btn_roundMatch",
                     text: `${match.team1.name} VS ${match.team2.name}`,
                     onclick: () => ShowMatchOverlay(round.id, match.id)
                 })

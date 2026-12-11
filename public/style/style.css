@@ -332,7 +332,6 @@ p, li, button {
 }
 
 #form_selectTournamentSpec button {
-    margin-top: 60px;
     align-self: center;
 }
 
@@ -341,6 +340,7 @@ p, li, button {
 }
 
 #div_PLAY {
+    margin-top: 30px;
     width: 100%;
 }
 
@@ -355,12 +355,12 @@ p, li, button {
 #div_scorePanel {
     width: 100%;
     overflow: auto;
-    scrollbar-width: none;/*cacher scrollbar*/
+    /*scrollbar-width: none;/*cacher scrollbar*/
 }
 
-#div_scorePanel::-webkit-scrollbar {/*cacher scrollbar*/
+/*#div_scorePanel::-webkit-scrollbar {/*cacher scrollbar
     display: none;
-}
+}*/
 
 #div_scorePanelTitle {
     width: 100%;
@@ -617,4 +617,69 @@ p, li, button {
 
 .btn_tournamentCard:hover {
     background-color: rgb(255, 186, 59);
+}
+
+
+#div_koMatches {
+    width: 90%;
+    overflow: auto;
+}
+
+#div_koRound {
+    width: 100%;
+    display: grid;
+    align-items: center;
+}
+
+#div_bracket {
+    display: flex;
+    gap: 30px;
+    flex: 1;
+    overflow: auto;
+}
+
+.div_bracketRound {
+    flex: 1;
+    min-width: 220px;
+    display: flex;
+    flex-direction: column;
+}
+
+.div_bracketRound h3 {
+    font-size: 20px;
+    margin-bottom: 15px;
+}
+
+.div_bracketMatches {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-around;
+    gap: 10px;
+}
+
+.btn_koMatch {
+    display: grid;
+    gap: 6px;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.btn_koMatch:disabled {
+    cursor: not-allowed;
+}
+
+.ko_team {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.ko_winner {
+    font-weight: bold;
+}
+
+.ko_unknown {
+    color: grey;
+    font-style: italic;
 }

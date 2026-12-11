@@ -192,6 +192,17 @@
         <!------------------------------------------------------------------------------------------------------------->
 
             <div id="div_PLAY" style="display:none;">
+                <!-- <div id="tournamentInfoHeader">
+                    <h3>Nom du tournois</h3>
+                    <h3>sport</h3>
+                    <h3>date</h3>
+                    <h3>type de tournois</h3>
+                    <h3>nombre de match joué (dépend du type de tournois)</h3>
+                    <h3>nombre de set par match</h3>
+                    <h3>nombre de point par set</h3>
+                    <h3>nombre de point d'écart pour gagner</h3>
+                </div> -->
+
                 <div id="tournamentView"></div>
 
                 <div id="overlayInputResult" class="overlay" style="display:none;">
@@ -238,13 +249,16 @@
         </div>
 
         <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
         <script src="script/sportRules.js"></script>
         <script src="script/script.js"></script>
         <script src="script/auth.js"></script>
         <script src="script/creation.js"></script>
         <script src="script/search.js"></script>
         <script src="script/matchOverlay.js"></script>
+        
         <script src="script/tournaments/roundRobin.js"></script>
+        <script src="script/tournaments/simpleKO.js"></script>
 
     </body>
 </html>
