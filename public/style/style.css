@@ -620,8 +620,17 @@ p, li, button {
 }
 
 
-#div_koMatches {
+#div_koContainer {
     width: 90%;
+    max-height: 80vh;
+    background-color: white;
+    border-radius: 35px;
+    display: flex;
+    padding: 10px;
+}
+
+#div_koMatches {
+    width: 100%;
     overflow: auto;
 }
 

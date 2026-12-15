@@ -20,17 +20,19 @@
     ///////////////////////////////////////////////////////////////////////////////////////////////////
 
     function buildView() {
-        const panel = el("div", { id: "div_koMatches", className: "div_matches" }, [
-            el("h3", { text: "TABLEAU", style: "margin-bottom: 20px;" }),
+        const panel = el("div", {id: "div_koContainer"}, [
+            el("div", { id: "div_koMatches", className: "div_matches" }, [
+                el("h3", { text: "TABLEAU", style: "margin-bottom: 20px;" }),
 
-            el("p", {
-                id: "p_koWinner",
-                className: "description hidden",
-                style: "align-self: center; margin-bottom: 20px;"
-            }),
+                el("p", {
+                    id: "p_koWinner",
+                    className: "description hidden",
+                    style: "align-self: center; margin-bottom: 20px;"
+                }),
 
-            el("div", { id: "div_koRound" }, [
-                el("div", { id: "div_bracket" })
+                el("div", { id: "div_koRound" }, [
+                    el("div", { id: "div_bracket" })
+                ])
             ])
         ]);
 
