@@ -13,6 +13,22 @@ beforeEach(async () => { s = await startServer(); id = null; state = null; });
 afterEach(async () => { await s.stop(); });
 
 // Deux comptes : alice crée les tournois, bob est un simple utilisateur connecté.
+// Chemins réels des fichiers du site, lus dans index.html : déplacer les scripts ou le CSS dans un sous-dossier
+// ne doit pas casser les tests. Un script est retrouvé par son nom de fichier (ex. "script.js", "tournaments/simpleKO.js").
+async function sitePaths() {
+    const html = (await s.get("/")).text;
+    const isLocal = url => !/^(https?:)?\/\//.test(url);
+    const urlOf = path => "/" + path.replace(/^\.?\//, "");
+
+    const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]).filter(isLocal).map(urlOf);
+    const stylesheets = [...html.matchAll(/<link[^>]+href="([^"]+\.css)"/g)].map(m => m[1]).filter(isLocal).map(urlOf);
+
+    const indexOf = name => scripts.findIndex(url => url === "/" + name || url.endsWith("/" + name));
+    const urlFor = name => scripts[indexOf(name)];
+
+    return { scripts, stylesheets, css: stylesheets[0], mainScript: urlFor("script.js"), indexOf, urlFor };
+}
+
 const alice = authAs("alice");
 const bob = authAs("bob");
 
@@ -45,18 +61,20 @@ describe("fichiers statiques", () => {
         assert.equal((await s.get("/index.html")).text, (await s.get("/")).text);
     });
 
-    // it("sert le CSS et le JS avec le bon Content-Type", async () => {
-    //     const css = await s.get("/style.css");
-    //     const js = await s.get("/script.js");
-    //     assert.equal(css.status, 200);
-    //     assert.match(css.headers.get("content-type"), /^text\/css/);
-    //     assert.equal(js.status, 200);
-    //     assert.match(js.headers.get("content-type"), /^text\/javascript/);
-    // });
+    it("sert le CSS et le JS avec le bon Content-Type", async () => {
+        const paths = await sitePaths();
+        assert.ok(paths.css && paths.mainScript, `feuille de style ou script.js introuvable dans index.html : ${JSON.stringify(paths.scripts)}`);
+        const css = await s.get(paths.css);
+        const js = await s.get(paths.mainScript);
+        assert.equal(css.status, 200);
+        assert.match(css.headers.get("content-type"), /^text\/css/);
+        assert.equal(js.status, 200);
+        assert.match(js.headers.get("content-type"), /^text\/javascript/);
+    });
 
-    // it("ignore la query string", async () => {
-    //     assert.equal((await s.get("/style.css?v=123")).status, 200);
-    // });
+    it("ignore la query string", async () => {
+        assert.equal((await s.get(`${(await sitePaths()).css}?v=123`)).status, 200);
+    });
 
     it("404 pour un fichier inexistant", async () => {
         const r = await s.get("/nope.html");
@@ -92,14 +110,57 @@ describe("fichiers statiques", () => {
         }
     });
 
-    // it("les fichiers légitimes de public/ restent servis après le durcissement", async () => {
-    //     for (const url of ["/", "/index.html", "/style.css", "/script.js"]) {
-    //         assert.equal((await s.raw(url)).status, 200, url);
-    //     }
-    // });
+    it("les fichiers légitimes de public/ restent servis après le durcissement", async () => {
+        const paths = await sitePaths();
+        for (const url of ["/", "/index.html", paths.css, paths.mainScript]) {
+            assert.equal((await s.raw(url)).status, 200, url);
+        }
+    });
+
+    it("tous les scripts locaux déclarés dans index.html sont servis (y compris ceux du sous-dossier tournaments/)", async () => {
+        const { scripts, urlFor } = await sitePaths();
+
+        for (const expected of ["script.js", "tournaments/roundRobin.js", "tournaments/simpleKO.js"]) {
+            assert.ok(urlFor(expected), `index.html devrait charger ${expected} (trouvé : ${scripts.join(", ")})`);
+        }
+        for (const url of scripts) {
+            const r = await s.get(url);
+            assert.equal(r.status, 200, url);
+            assert.match(r.headers.get("content-type"), /^text\/javascript/, url);
+        }
+    });
+
+    it("les scripts sont chargés dans l'ordre : le noyau d'abord, les types de tournoi en dernier", async () => {
+        const { indexOf } = await sitePaths();
+
+        assert.ok(indexOf("script.js") >= 0, "script.js absent d'index.html");
+        for (const dependent of ["auth.js", "creation.js", "search.js", "matchOverlay.js", "tournaments/roundRobin.js", "tournaments/simpleKO.js"]) {
+            assert.ok(indexOf(dependent) >= 0, `${dependent} absent d'index.html`);
+            assert.ok(indexOf(dependent) > indexOf("script.js"), `${dependent} doit être chargé après script.js`);
+        }
+        for (const type of ["tournaments/roundRobin.js", "tournaments/simpleKO.js"]) {
+            assert.ok(indexOf(type) > indexOf("matchOverlay.js"), `${type} doit être chargé après matchOverlay.js`);
+        }
+    });
+
+    it("un dossier n'est pas listé (404), et la remontée depuis un sous-dossier reste bloquée (403)", async () => {
+        const { urlFor } = await sitePaths();
+        const dir = urlFor("tournaments/simpleKO.js").replace(/\/[^/]+$/, ""); // ex. "/script/tournaments"
+        assert.ok(dir.endsWith("/tournaments"), dir);
+
+        assert.equal((await s.raw(dir)).status, 404);
+        assert.equal((await s.raw(dir + "/")).status, 404);
+
+        // on remonte d'un cran de plus que la profondeur du dossier : on sort de public/
+        const depth = dir.split("/").filter(Boolean).length;
+        const r = await s.raw(`${dir}/${"../".repeat(depth + 1)}back/server.js`);
+        assert.equal(r.status, 403);
+        assert.doesNotMatch(r.text, /createServer/);
+    });
 
     it("400 (et pas de crash) pour une URL mal encodée", async () => {
-        for (const url of ["/%E0%A4%A", "/%", "/%zz", "/%c0%af", "/style.css%E0%A4%A"]) {
+        const { css } = await sitePaths();
+        for (const url of ["/%E0%A4%A", "/%", "/%zz", "/%c0%af", `${css}%E0%A4%A`]) {
             const r = await s.raw(url);
             assert.equal(r.status, 400, url);
             assert.ok(s.alive(), `le serveur est mort après ${url} : ${s.stderr().split("\n")[0]}`);
@@ -107,10 +168,10 @@ describe("fichiers statiques", () => {
         assert.equal((await s.get("/")).status, 200);
     });
 
-    // it("une URL mal encodée dans la query string ne gêne pas (elle est ignorée)", async () => {
-    //     assert.equal((await s.raw("/style.css?x=%E0%A4%A")).status, 200);
-    //     assert.ok(s.alive());
-    // });
+    it("une URL mal encodée dans la query string ne gêne pas (elle est ignorée)", async () => {
+        assert.equal((await s.raw(`${(await sitePaths()).css}?x=%E0%A4%A`)).status, 200);
+        assert.ok(s.alive());
+    });
 
     it("la page d'accueil reste servie avec une query string (/?v=1)", async () => {
         const r = await s.raw("/?v=1");
@@ -188,11 +249,11 @@ describe("POST /api/tournament", () => {
         assert.equal(r.json.state.tournamentInfos.tournamentType, "RoundRobin");
     });
 
-    // it("400 pour un type non implémenté", async () => {
-    //     const r = await setup(4, { tournamentType: "SimpleKO" });
-    //     assert.equal(r.status, 400);
-    //     assert.match(r.json.error, /n'a pas été implémenté/);
-    // });
+    it("400 pour un type non implémenté", async () => {
+        const r = await setup(4, { tournamentType: "DoubleKO" });
+        assert.equal(r.status, 400);
+        assert.match(r.json.error, /n'a pas été implémenté/);
+    });
 
     it("400 pour des paramètres invalides", async () => {
         const r = await setup(4, { nbSetPoint: 0 });
@@ -234,6 +295,15 @@ describe("POST /api/ranking", () => {
         assert.equal(ranking[0].nbVictory, 1);
     });
 
+    it("renvoie le rang de chaque équipe, les égalités partageant le même rang", async () => {
+        const { json } = await setup(3);
+        assert.deepEqual((await s.post("/api/ranking", { id })).json.ranking.map(t => t.rank), [1, 1, 1]);
+
+        const m = json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 0);
+        assert.deepEqual((await s.post("/api/ranking", { id })).json.ranking.map(t => t.rank), [1, 2, 3]);
+    });
+
     it("400 si l'identifiant est absent", async () => {
         const r = await s.post("/api/ranking", {});
         assert.equal(r.status, 400);
@@ -261,6 +331,18 @@ describe("POST /api/matches/:round/:match/score", () => {
         assert.equal(r.status, 200);
         assert.deepEqual(r.json.state.matches[0].matches[0].set, [{ score1: 5, score2: 2 }]);
         assert.equal(r.json.state.teamsList.find(t => t.teamNumber === m.team1.teamNumber).nbVictory, 1);
+    });
+
+    it("renvoie sets gagnés et vainqueur de chaque match, calculés par le serveur", async () => {
+        const { json } = await setup(4, { nbGameSet: 2 });
+        const m = json.state.matches[0].matches[0];
+        assert.deepEqual([m.team1Sets, m.team2Sets, m.winner], [0, 0, ""]);
+
+        let shown = (await score(1, m.id, 5, 0)).json.state.matches[0].matches[0];
+        assert.deepEqual([shown.team1Sets, shown.team2Sets, shown.winner], [1, 0, ""]);
+
+        shown = (await score(1, m.id, 5, 1)).json.state.matches[0].matches[0];
+        assert.deepEqual([shown.team1Sets, shown.team2Sets, shown.winner], [2, 0, m.team1.name]);
     });
 
     it("400 + message pour un score invalide ; le même état reste utilisable ensuite", async () => {
@@ -595,20 +677,32 @@ describe("GET /api/config", () => {
     });
 
     it("ne divulgue JAMAIS la clé secrète (ni dans la configuration, ni dans les fichiers servis)", async () => {
+        const { css, mainScript } = await sitePaths();
         const responses = [
             await s.get("/api/config"),
             await s.get("/"),
-            await s.get("/script.js"),
-            await s.get("/style.css"),
+            await s.get(mainScript),
+            await s.get(css),
             await s.get("/api/tournaments")
         ];
         for (const r of responses) {
+            assert.equal(r.status, 200, "une réponse vide ne prouve rien : le fichier doit être réellement servi");
             assert.ok(!r.text.includes(SUPABASE_SECRET_KEY), "la clé secrète apparaît dans une réponse");
         }
         assert.deepEqual(
             Object.keys((await s.get("/api/config")).json).sort(),
             ["success", "supabasePublishableKey", "supabaseUrl"]
         );
+    });
+
+    it("aucun des scripts servis ne contient la clé secrète", async () => {
+        const { scripts, urlFor } = await sitePaths();
+        assert.ok(urlFor("script.js") && urlFor("tournaments/simpleKO.js"), `scripts trouvés : ${scripts.join(", ")}`);
+        for (const url of scripts) {
+            const r = await s.get(url);
+            assert.equal(r.status, 200, url);
+            assert.ok(!r.text.includes(SUPABASE_SECRET_KEY), url);
+        }
     });
 
     it("POST sur /api/config → 404 JSON", async () => {
@@ -784,4 +878,182 @@ describe("métadonnées du tournoi", () => {
             const r = await setup(3, { name: "X", sport: "Football" });
             assert.equal(r.status, 400);
         });
+});
+
+
+/* ================================================================================================ */
+/* Simple KO                                                                                        */
+/* ================================================================================================ */
+
+describe("Simple KO via l'API", () => {
+    const ko = (extra = {}) => ({ tournamentType: "SimpleKO", ...extra });
+    const teamsOf = m => [m.team1?.name ?? null, m.team2?.name ?? null];
+    const playableIn = st => st.matches.flatMap(round => round.matches
+        .filter(m => m.team1 && m.team2 && !m.bye && !m.winner)
+        .map(match => ({ round, match })));
+
+    // Joue le tableau jusqu'au bout (le camp 1 gagne toujours), comme le ferait le navigateur.
+    async function playOut(nbGameSet = 1, who = alice) {
+        for (let guard = 0; guard < 100; guard++) {
+            const next = playableIn(state)[0];
+            if (!next) return;
+            for (let i = 0; i < nbGameSet; i++) {
+                const r = await score(next.round.id, next.match.id, 5, 0, who);
+                assert.equal(r.status, 200, r.text);
+            }
+        }
+        assert.fail("le tableau ne se termine pas");
+    }
+
+    it("crée un tableau de 4 équipes : deux demi-finales puis la finale", async () => {
+        const r = await setup(4, ko());
+        assert.equal(r.status, 200, r.text);
+        assert.equal(r.json.state.tournamentInfos.tournamentType, "SimpleKO");
+        assert.deepEqual(r.json.state.matches.map(round => round.matches.length), [2, 1]);
+        assert.deepEqual(r.json.state.matches[0].matches.map(teamsOf), [["A", "D"], ["B", "C"]]);
+        assert.deepEqual(teamsOf(r.json.state.matches[1].matches[0]), [null, null]);
+    });
+
+    it("5 équipes : 3 tours, 3 exemptions marquées et déjà placées au tour 2", async () => {
+        const r = await setup(5, ko());
+        const [first, second, third] = r.json.state.matches;
+        assert.equal(r.json.state.matches.length, 3);
+        assert.deepEqual(first.matches.map(m => m.bye === true), [true, false, true, true]);
+        assert.deepEqual(second.matches.map(teamsOf), [["A", null], ["B", "C"]]);
+        assert.deepEqual(third.matches.map(teamsOf), [[null, null]]);
+    });
+
+    it("les emplacements vides restent null dans la réponse et dans ce qui est enregistré", async () => {
+        await setup(4, ko());
+        const stored = (await s.get(`/api/tournaments/${id}`)).json.state;
+        assert.equal(stored.matches[1].matches[0].team1, null);
+        assert.equal(stored.matches[1].matches[0].team2, null);
+    });
+
+    it("le vainqueur d'un match passe au tour suivant, dans la réponse et en base", async () => {
+        const { json } = await setup(4, ko());
+        const m = json.state.matches[0].matches[0];
+
+        const r = await score(1, m.id, 5, 0);
+        assert.equal(r.status, 200, r.text);
+        assert.deepEqual(teamsOf(r.json.state.matches[1].matches[0]), ["A", null]);
+        assert.equal(r.json.state.matches[0].matches[0].winner, "A");
+
+        assert.deepEqual((await s.get(`/api/tournaments/${id}`)).json.state, r.json.state);
+    });
+
+    it("le camp 2 peut gagner : c'est lui qui avance", async () => {
+        const { json } = await setup(4, ko());
+        const m = json.state.matches[0].matches[1]; // B - C
+        const r = await score(1, m.id, 0, 5);
+        assert.deepEqual(teamsOf(r.json.state.matches[1].matches[0]), [null, "C"]);
+    });
+
+    it("avec 2 sets gagnants, le vainqueur n'avance qu'à la fin du match", async () => {
+        const { json } = await setup(4, ko({ nbGameSet: 2 }));
+        const m = json.state.matches[0].matches[0];
+
+        const first = await score(1, m.id, 5, 0);
+        assert.deepEqual(teamsOf(first.json.state.matches[1].matches[0]), [null, null]);
+
+        const second = await score(1, m.id, 5, 0);
+        assert.deepEqual(teamsOf(second.json.state.matches[1].matches[0]), ["A", null]);
+    });
+
+    it("400 sur un match dont les équipes ne sont pas connues, sans rien modifier", async () => {
+        const { json } = await setup(4, ko());
+        const final = json.state.matches[1].matches[0];
+        const r = await score(2, final.id, 5, 0);
+        assert.equal(r.status, 400);
+        assert.match(r.json.error, /ne peut pas encore être joué/);
+        assert.deepEqual((await s.get(`/api/tournaments/${id}`)).json.state, json.state);
+    });
+
+    it("400 sur une exemption, sans rien modifier", async () => {
+        const { json } = await setup(3, ko());
+        const bye = json.state.matches[0].matches[0];
+        assert.equal(bye.bye, true);
+        const r = await score(1, bye.id, 5, 0);
+        assert.equal(r.status, 400);
+        assert.match(r.json.error, /exemptée/);
+        assert.deepEqual((await s.get(`/api/tournaments/${id}`)).json.state, json.state);
+    });
+
+    it("un match déjà gagné refuse un nouveau set (400)", async () => {
+        const { json } = await setup(4, ko());
+        const m = json.state.matches[0].matches[0];
+        await score(1, m.id, 5, 0);
+        const r = await score(1, m.id, 5, 0);
+        assert.equal(r.status, 400);
+        assert.match(r.json.error, /a déjà remporté le match/);
+    });
+
+    it("401 sans connexion et 403 pour un autre utilisateur : le tableau reste intact", async () => {
+        const { json } = await setup(4, ko());
+        const m = json.state.matches[0].matches[0];
+        const body = { id, score1: 5, score2: 0 };
+
+        assert.equal((await s.post(`/api/matches/1/${m.id}/score`, body)).status, 401);
+        assert.equal((await score(1, m.id, 5, 0, bob)).status, 403);
+        assert.deepEqual((await s.get(`/api/tournaments/${id}`)).json.state, json.state);
+    });
+
+    for (const [nbTeams, nbGameSet] of [[3, 1], [4, 1], [5, 1], [6, 2], [7, 1], [8, 2], [9, 1]]) {
+        it(`tournoi complet de ${nbTeams} équipes en ${nbGameSet} set(s) gagnant(s) : chaque score est accepté jusqu'à la finale`, async () => {
+            await setup(nbTeams, ko({ nbGameSet }));
+            await playOut(nbGameSet);
+
+            const stored = (await s.get(`/api/tournaments/${id}`)).json.state;
+            assert.deepEqual(stored, state);
+
+            const realMatches = stored.matches.flatMap(round => round.matches).filter(m => !m.bye);
+            assert.equal(realMatches.length, nbTeams - 1);
+            assert.ok(realMatches.every(m => m.winner));
+            assert.equal(stored.matches.at(-1).matches[0].winner, "A"); // A gagne partout : tête de série 1
+        });
+    }
+
+    it("on peut reprendre un tableau en cours (GET) et continuer à jouer", async () => {
+        const { json } = await setup(4, ko());
+        await score(1, json.state.matches[0].matches[0].id, 5, 0);
+
+        state = (await s.get(`/api/tournaments/${id}`)).json.state;
+        const next = playableIn(state)[0];
+        assert.deepEqual(teamsOf(next.match), ["B", "C"]);
+        assert.equal((await score(next.round.id, next.match.id, 5, 0)).status, 200);
+    });
+
+    it("le classement est disponible (200) avec un rang par équipe", async () => {
+        await setup(5, ko());
+        const r = await s.post("/api/ranking", { id });
+        assert.equal(r.status, 200);
+        assert.equal(r.json.ranking.length, 5);
+        assert.ok(r.json.ranking.every(t => Number.isInteger(t.rank)));
+    });
+
+    it("un tournoi Simple KO apparaît dans la recherche comme les autres", async () => {
+        await setup(4, ko({ name: "Coupe KO", sport: "Badminton", date: "2026-08-01" }));
+        const [t] = (await search("?search=coupe")).json.tournaments;
+        assert.equal(t.name, "Coupe KO");
+        assert.equal(t.id, id);
+    });
+
+    it("un tournoi Simple KO et un Round Robin coexistent sans se mélanger", async () => {
+        const rr = await setup(4, { name: "RR" });
+        const rrId = rr.json.id;
+        await setup(4, ko({ name: "KO" }));
+
+        const a = (await s.get(`/api/tournaments/${rrId}`)).json.state;
+        const b = (await s.get(`/api/tournaments/${id}`)).json.state;
+        assert.equal(a.tournamentInfos.tournamentType, "RoundRobin");
+        assert.equal(b.tournamentInfos.tournamentType, "SimpleKO");
+        assert.equal(a.matches.length, 3);
+        assert.equal(b.matches.length, 2);
+    });
+
+    it("2 équipes seulement : refusé, comme pour les autres types", async () => {
+        const r = await setup(2, ko());
+        assert.equal(r.status, 400);
+        assert.match(r.json.error, /au moins 3 équipes/);
+    });
 });
