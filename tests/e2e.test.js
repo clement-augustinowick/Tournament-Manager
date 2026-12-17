@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { authAs, defaultConfig, sampleTeams, startServer } from "./helpers/fixture.js";
@@ -166,7 +165,8 @@ async function playScreen(names = ["A", "B", "C", "D"], config = {}) {
 }
 
 async function openMatch(index = 0) {
-    const btn = page.locator(".div_round:not(.hidden) .btn_roundMatche").nth(index);
+    // Les boutons de match sont ciblés par leur position (dans un round), pas par leur nom de classe.
+    const btn = page.locator(".div_round:not(.hidden) button").nth(index);
     const label = await btn.textContent();
     await btn.click();
     await page.locator("#overlayInputResult").waitFor({ state: "visible" });
@@ -294,10 +294,19 @@ describe("E2E - choix du type de tournoi", opts, () => {
         TournoisPouleTableau: /groupes puis placées/
     };
 
-    it("affiche la description de chaque type de tournoi", async () => {
-        for (const [type, regex] of Object.entries(descriptions)) {
+    // Types réellement proposés dans la liste (les autres sont en commentaire dans index.html tant qu'ils ne sont pas codés).
+    const availableTypes = () => page.locator("#select_tournamentType option").evaluateAll(os => os.map(o => o.value));
+
+    it("la liste propose au moins le Round Robin et le Simple KO", async () => {
+        const types = await availableTypes();
+        assert.ok(types.includes("RoundRobin") && types.includes("SimpleKO"), `types proposés : ${types.join(", ")}`);
+    });
+
+    it("affiche la description de chaque type de tournoi proposé", async () => {
+        for (const type of await availableTypes()) {
+            assert.ok(descriptions[type], `pas de description attendue pour « ${type} » : ajoutez-la dans ce test`);
             await page.selectOption("#select_tournamentType", type);
-            assert.match(await text("#tournamentDescription"), regex, type);
+            assert.match(await text("#tournamentDescription"), descriptions[type], type);
         }
     });
 
@@ -306,7 +315,7 @@ describe("E2E - choix du type de tournoi", opts, () => {
     });
 
     it("le champ « nombre de matchs » n'apparaît que pour NombreDeParties et TournoisSuisse", async () => {
-        for (const type of Object.keys(descriptions)) {
+        for (const type of await availableTypes()) {
             await page.selectOption("#select_tournamentType", type);
             const expected = type === "NombreDeParties" || type === "TournoisSuisse";
             assert.equal(await visible("#div_selectNbGame"), expected, type);
@@ -314,12 +323,27 @@ describe("E2E - choix du type de tournoi", opts, () => {
     });
 
     it("un type non implémenté affiche l'erreur du serveur et reste sur le formulaire", async () => {
-        await page.selectOption("#select_tournamentType", "SimpleKO");
+        // Aucun type non implémenté n'est proposé dans la liste : on en ajoute un, comme si son <option> était décommentée.
+        await page.evaluate(() => {
+            document.getElementById("select_tournamentType").add(new Option("Double KO", "DoubleKO"));
+        });
+        await page.selectOption("#select_tournamentType", "DoubleKO");
+        assert.equal((await text("#tournamentDescription")).trim(), "", "la description du type précédent ne doit pas rester affichée");
+
         await page.click("#btn_TournamentTypeValidation");
         await waitDialog();
         assert.match(dialogs[0], /n'a pas été implémenté/);
         assert.equal(await visible("#form_selectTournamentSpec"), true);
         assert.equal(await visible("#div_PLAY"), false);
+    });
+
+    it("le Simple KO est accepté et mène au tableau", async () => {
+        await page.selectOption("#select_tournamentType", "SimpleKO");
+        await page.click("#btn_TournamentTypeValidation");
+        await page.locator("#div_PLAY").waitFor({ state: "visible" });
+        assert.equal(await page.locator(".div_bracketRound").count(), 2);
+        assert.deepEqual(dialogs, []);
+        assert.deepEqual(pageErrors, []);
     });
 
     it("un nombre de sets à 0 affiche l'erreur du serveur", async () => {
@@ -352,7 +376,7 @@ describe("E2E - choix du type de tournoi", opts, () => {
         assert.equal(await visible("#div_PLAY"), false);
     });
 
-    it("un écart supérieur au nombre de points est refusé par le navigateur, sans appel au serveur", async () => {
+    it("un écart supérieur au nombre de points est refusé avec le message du serveur (règle dans tournament.js)", async () => {
         const requests = [];
         page.on("request", r => { if (r.url().includes("/api/tournament")) requests.push(r); });
 
@@ -362,8 +386,8 @@ describe("E2E - choix du type de tournoi", opts, () => {
         await waitDialog();
         await page.waitForTimeout(200);
 
-        assert.match(dialogs[0], /supérieur ou égale au nombre de point d'écart/);
-        assert.equal(requests.length, 0, "aucune requête ne doit partir");
+        assert.match(dialogs[0], /écart ne peut pas dépasser le nombre de points/);
+        assert.equal(requests.length, 1, "la requête part : c'est le serveur qui applique la règle");
         assert.equal(await visible("#form_selectTournamentSpec"), true);
         assert.equal(await visible("#div_PLAY"), false);
     });
@@ -412,12 +436,12 @@ describe("E2E - écran de jeu (Round Robin)", opts, () => {
         assert.equal(await page.locator(".div_round").count(), 3);
         assert.equal(await page.locator(".div_round:not(.hidden)").count(), 1);
         assert.equal(await text(".div_round:not(.hidden) h3"), "Round 1");
-        assert.equal(await page.locator(".div_round:not(.hidden) .btn_roundMatche").count(), 2);
+        assert.equal(await page.locator(".div_round:not(.hidden) button").count(), 2);
     });
 
     it("tous les matchs sont proposés au format « X VS Y »", async () => {
         await playScreen(["A", "B", "C", "D"]);
-        const labels = await page.locator(".btn_roundMatche").allTextContents();
+        const labels = await page.locator(".div_round button").allTextContents();
         assert.equal(labels.length, 6);
         assert.ok(labels.every(l => /^[A-D] VS [A-D]$/.test(l)));
     });
@@ -444,7 +468,7 @@ describe("E2E - écran de jeu (Round Robin)", opts, () => {
     it("3 équipes : 3 rounds d'un seul match (une équipe exempte à chaque round)", async () => {
         await playScreen(["A", "B", "C"]);
         assert.equal(await page.locator(".div_round").count(), 3);
-        assert.equal(await page.locator(".btn_roundMatche").count(), 3);
+        assert.equal(await page.locator(".div_round button").count(), 3);
     });
 });
 
@@ -975,7 +999,7 @@ describe("E2E - bouton « Retour »", opts, () => {
 
         await playScreen(["X", "Y", "Z"]);
         assert.deepEqual(await page.locator("#div_scorePanel .div_panelTeamName").allTextContents(), ["X", "Y", "Z"]);
-        assert.equal(await page.locator(".btn_roundMatche").count(), 3);
+        assert.equal(await page.locator(".div_round button").count(), 3);
     });
 });
 
@@ -1376,4 +1400,403 @@ describe("E2E - recherche de tournois", opts, () => {
                 await ctx.close();
             }
         });
+});
+
+/* ================================================================================================ */
+/* Simple KO : tout le tableau est affiché d'un coup, un tour par colonne                           */
+/* ================================================================================================ */
+
+describe("E2E - Simple KO", opts, () => {
+    const KO = { type: "SimpleKO", nbGameSet: 1, nbSetPoint: 5, pointSpread: 2 };
+
+    const rounds = () => page.locator(".div_bracketRound");
+    const titles = () => page.locator(".div_bracketRound h3").allTextContents();
+    const card = (round, index) => rounds().nth(round).locator(".btn_koMatch").nth(index);
+    const teams = (round, index) => card(round, index).locator(".ko_team > span:first-child").allTextContents();
+    const setsShown = (round, index) => card(round, index).locator(".ko_team > span:last-child").allTextContents();
+    const cardsIn = round => rounds().nth(round).locator(".btn_koMatch");
+
+    async function openCard(round, index) {
+        await card(round, index).click();
+        await page.locator("#overlayInputResult").waitFor({ state: "visible" });
+    }
+
+    // Saisit un set sur un match du tableau et ferme la fenêtre. Camp 1 gagne avec (5, 0), camp 2 avec (0, 5).
+    async function play(round, index, side = 1) {
+        await openCard(round, index);
+        const before = Number(await text(side === 1 ? "#p_nbSetTeam1" : "#p_nbSetTeam2"));
+        await enterSet(side === 1 ? 5 : 0, side === 1 ? 0 : 5);
+        await waitText(side === 1 ? "#p_nbSetTeam1" : "#p_nbSetTeam2", before + 1);
+        await page.click("#overlayInputResult .btn_closeOverlay");
+    }
+
+    // Crée rapidement un tournoi Simple KO par l'API (alice) et l'ouvre comme un visiteur le ferait.
+    async function createViaApi(nbTeams, config = {}) {
+        const r = await server.post("/api/tournament",
+            { teams: sampleTeams(nbTeams), ...defaultConfig, tournamentType: "SimpleKO", name: "Tableau API", ...config }, authAs(ALICE));
+        assert.equal(r.status, 200, r.text);
+        return r.json;
+    }
+
+    async function openAsVisitor(id) {
+        await page.goto(`${server.baseUrl}/#${id}`);
+        await page.reload();
+        await page.locator("#div_PLAY").waitFor({ state: "visible" });
+        await rounds().first().waitFor({ state: "visible" });
+    }
+
+    describe("affichage du tableau", () => {
+        it("affiche tous les tours d'un coup, sans navigation ni liste de rounds", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+
+            assert.equal(await rounds().count(), 2);
+            assert.deepEqual(await titles(), ["Demi-finales", "Finale"]);
+            for (let i = 0; i < 2; i++) assert.equal(await rounds().nth(i).isVisible(), true, `tour ${i + 1}`);
+
+            assert.equal(await page.locator(".btn_navigation").count(), 0);
+            assert.equal(await page.locator(".div_round").count(), 0);
+            assert.deepEqual(pageErrors, []);
+        });
+
+        it("ne garde rien de la vue Round Robin (pas de panneau des scores ni de classement)", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            assert.equal(await page.locator("#div_scorePanel").count(), 0);
+            assert.equal(await page.locator("#overlayRank").count(), 0);
+            assert.equal(await page.locator("#btn_calculRank").count(), 0);
+            assert.equal(await visible("#div_koMatches"), true);
+        });
+
+        it("les tours sont côte à côte, du 1er tour à gauche jusqu'à la finale à droite", async () => {
+            await playScreen(["A", "B", "C", "D", "E", "F", "G", "H"], KO);
+            const boxes = [];
+            for (let i = 0; i < 3; i++) boxes.push(await rounds().nth(i).boundingBox());
+
+            assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x, JSON.stringify(boxes.map(b => b.x)));
+            assert.ok(Math.abs(boxes[0].y - boxes[2].y) < 2, "les colonnes démarrent à la même hauteur");
+        });
+
+        // Les 3 derniers tours ont un nom fixe ; les tours plus éloignés de la finale sont « Tour N »
+        // (ou « Huitièmes de finale » si ce libellé est ajouté à simpleKO.js).
+        const EARLY_ROUND = /^(Tour \d+|Huitièmes de finale)$/;
+
+        it("nomme les tours selon leur distance à la finale", async () => {
+            const { id } = await createViaApi(9); // tableau de 16 : 4 tours
+            await openAsVisitor(id);
+            const names = await titles();
+            assert.equal(names.length, 4);
+            assert.match(names[0], EARLY_ROUND);
+            assert.deepEqual(names.slice(1), ["Quarts de finale", "Demi-finales", "Finale"]);
+        });
+
+        it("les tours éloignés de la finale reçoivent un nom distinct chacun", async () => {
+            const { id } = await createViaApi(17); // tableau de 32 : 5 tours
+            await openAsVisitor(id);
+            const names = await titles();
+            assert.equal(names.length, 5);
+            for (const name of names.slice(0, 2)) assert.match(name, EARLY_ROUND);
+            assert.equal(new Set(names).size, 5, `titres en double : ${names.join(" | ")}`);
+            assert.deepEqual(names.slice(2), ["Quarts de finale", "Demi-finales", "Finale"]);
+        });
+
+        it("chaque match est une carte à deux lignes, avec les équipes dans l'ordre du tableau", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            assert.deepEqual(await teams(0, 0), ["A", "D"]);
+            assert.deepEqual(await teams(0, 1), ["B", "C"]);
+            assert.equal(await cardsIn(0).count(), 2);
+            assert.equal(await cardsIn(1).count(), 1);
+        });
+
+        it("la finale est désactivée et affiche « À déterminer » tant que les demi-finales ne sont pas jouées", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            assert.deepEqual(await teams(1, 0), ["À déterminer", "À déterminer"]);
+            assert.equal(await card(1, 0).isDisabled(), true);
+            assert.equal(await card(0, 0).isDisabled(), false);
+            assert.equal(await card(0, 1).isDisabled(), false);
+        });
+
+        it("une équipe inconnue est affichée en grisé (classe ko_unknown)", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            assert.equal(await card(1, 0).locator(".ko_unknown").count(), 2);
+            assert.equal(await card(0, 0).locator(".ko_unknown").count(), 0);
+        });
+
+        it("le vainqueur du tournoi n'est pas annoncé au départ", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            assert.equal(await visible("#p_koWinner"), false);
+        });
+    });
+
+    describe("exemptions", () => {
+        it("3 équipes : A est exemptée, son match est désactivé et elle attend déjà en finale", async () => {
+            await playScreen(["A", "B", "C"], KO);
+            assert.deepEqual(await titles(), ["Demi-finales", "Finale"]);
+            assert.deepEqual(await teams(0, 0), ["A", "Exempt"]);
+            assert.equal(await card(0, 0).isDisabled(), true);
+            assert.deepEqual(await teams(1, 0), ["A", "À déterminer"]);
+        });
+
+        it("l'équipe exemptée est mise en valeur comme gagnante de son match", async () => {
+            await playScreen(["A", "B", "C"], KO);
+            assert.equal(await card(0, 0).locator(".ko_winner").count(), 1);
+            assert.equal((await card(0, 0).locator(".ko_winner > span:first-child").textContent()).trim(), "A");
+        });
+
+        it("5 équipes : 3 exemptions, un seul match à jouer au 1er tour, et B-C jouable dès le tour 2", async () => {
+            await playScreen(["A", "B", "C", "D", "E"], KO);
+            assert.deepEqual(await titles(), ["Quarts de finale", "Demi-finales", "Finale"]);
+
+            assert.equal(await page.locator(".ko_team", { hasText: "Exempt" }).count(), 3);
+            assert.deepEqual(await Promise.all([0, 1, 2, 3].map(i => card(0, i).isDisabled())), [true, false, true, true]);
+            assert.deepEqual(await teams(0, 1), ["D", "E"]);
+
+            assert.deepEqual(await teams(1, 0), ["A", "À déterminer"]);
+            assert.deepEqual(await teams(1, 1), ["B", "C"]);
+            assert.equal(await card(1, 0).isDisabled(), true);
+            assert.equal(await card(1, 1).isDisabled(), false);
+        });
+
+        it("on ne peut pas ouvrir une exemption : la fenêtre de saisie reste fermée", async () => {
+            await playScreen(["A", "B", "C"], KO);
+            await card(0, 0).click({ force: true });
+            await page.waitForTimeout(150);
+            assert.equal(await visible("#overlayInputResult"), false);
+        });
+    });
+
+    describe("jouer les matchs", () => {
+        it("la fenêtre de saisie reprend le titre du match (« A VS D »)", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await openCard(0, 0);
+            assert.equal(await text("#overlayMatchTitle"), "A VS D");
+            assert.equal((await text("#p_inputSetResult")).trim(), "Set 1 :");
+        });
+
+        it("le vainqueur est mis en valeur et son score en sets s'affiche", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 0, 1);
+
+            assert.equal((await card(0, 0).locator(".ko_winner > span:first-child").textContent()).trim(), "A");
+            assert.deepEqual(await setsShown(0, 0), ["1", "0"]);
+            assert.deepEqual(await setsShown(0, 1), ["", ""], "un match pas encore joué n'affiche aucun score");
+        });
+
+        it("le vainqueur passe immédiatement au tour suivant, sans recharger la page", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 0, 1); // A bat D
+            await poll(async () => (await teams(1, 0))[0] === "A", "A devrait avoir rejoint la finale");
+            assert.deepEqual(await teams(1, 0), ["A", "À déterminer"]);
+            assert.equal(await card(1, 0).isDisabled(), true, "la finale attend encore l'autre demi-finale");
+        });
+
+        it("le camp 2 peut gagner : il prend la place correspondante en finale", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 1, 2); // C bat B
+            await poll(async () => (await teams(1, 0))[1] === "C", "C devrait avoir rejoint la finale");
+            assert.deepEqual(await teams(1, 0), ["À déterminer", "C"]);
+        });
+
+        it("quand les deux demi-finales sont jouées, la finale devient jouable", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 0, 1);
+            await play(0, 1, 2);
+            await poll(async () => !(await card(1, 0).isDisabled()), "la finale devrait être activée");
+            assert.deepEqual(await teams(1, 0), ["A", "C"]);
+
+            await openCard(1, 0);
+            assert.equal(await text("#overlayMatchTitle"), "A VS C");
+        });
+
+        it("meilleur des 3 : le vainqueur n'avance qu'à la fin du match", async () => {
+            await playScreen(["A", "B", "C", "D"], { ...KO, nbGameSet: 2 });
+            await openCard(0, 0);
+            await enterSet(5, 0);
+            await waitText("#p_nbSetTeam1", 1);
+            await page.click("#overlayInputResult .btn_closeOverlay");
+            assert.deepEqual(await teams(1, 0), ["À déterminer", "À déterminer"]);
+            assert.deepEqual(await setsShown(0, 0), ["1", "0"]);
+
+            await openCard(0, 0);
+            await enterSet(5, 1);
+            await waitText("#p_nbSetTeam1", 2);
+            await poll(async () => (await teams(1, 0))[0] === "A", "A devrait avoir rejoint la finale");
+        });
+
+        it("un tableau terminé : le vainqueur du tournoi est annoncé", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 0, 1);
+            await play(0, 1, 1);
+            assert.equal(await visible("#p_koWinner"), false, "pas avant la finale");
+
+            await play(1, 0, 2); // B bat A en finale
+            await poll(() => visible("#p_koWinner"), "le vainqueur devrait être annoncé");
+            assert.match(await text("#p_koWinner"), /Vainqueur : B/);
+            assert.deepEqual(await setsShown(1, 0), ["0", "1"]);
+        });
+
+        it("un tableau complet de 5 équipes se joue jusqu'au bout (exemptions comprises)", async () => {
+            await playScreen(["A", "B", "C", "D", "E"], KO);
+            await play(0, 1, 1); // D bat E
+            await poll(async () => (await teams(1, 0))[1] === "D", "D devrait avoir rejoint le tour 2");
+
+            await play(1, 0, 1); // A bat D
+            await play(1, 1, 1); // B bat C
+            await poll(async () => (await teams(2, 0)).join() === "A,B", "la finale devrait être A - B");
+
+            await play(2, 0, 1); // A bat B
+            await poll(() => visible("#p_koWinner"));
+            assert.match(await text("#p_koWinner"), /Vainqueur : A/);
+            assert.deepEqual(pageErrors, []);
+        });
+
+        it("un score refusé affiche l'alerte du serveur et le tableau ne change pas", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await openCard(0, 0);
+            await enterSet(3, 3);
+            await waitDialog();
+            assert.match(dialogs[0], /ne peut pas être nul/);
+
+            await page.click("#overlayInputResult .btn_closeOverlay");
+            assert.deepEqual(await teams(1, 0), ["À déterminer", "À déterminer"]);
+            assert.deepEqual(await setsShown(0, 0), ["", ""]);
+        });
+
+        it("un set de plus après la victoire affiche l'alerte du serveur", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await openCard(0, 0);
+            await enterSet(5, 0);
+            await waitText("#p_nbSetTeam1", 1);
+            await enterSet(5, 0);
+            await waitDialog();
+            assert.equal(dialogs[0], "L'équipe A a déjà remporté le match.");
+        });
+
+        it("rouvrir un match terminé affiche ses sets", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 0, 1);
+            await openCard(0, 0);
+            assert.equal(await text("#p_nbSetTeam1"), "1");
+            assert.deepEqual(await page.locator("#div_overlayContentResult .div_resultText p").allTextContents(), ["5", "-", "0"]);
+        });
+    });
+
+    describe("reprise, visiteurs et changement de type", () => {
+        it("recharger la page reprend le tableau avec les matchs déjà joués", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 0, 1);
+
+            await page.reload();
+            await page.locator("#div_PLAY").waitFor({ state: "visible" });
+            await rounds().first().waitFor({ state: "visible" });
+
+            assert.equal(await rounds().count(), 2);
+            assert.deepEqual(await teams(1, 0), ["A", "À déterminer"]);
+            assert.deepEqual(await setsShown(0, 0), ["1", "0"]);
+            assert.deepEqual(pageErrors, []);
+        });
+
+        it("on peut continuer à jouer après le rechargement", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            await play(0, 0, 1);
+            await page.reload();
+            await rounds().first().waitFor({ state: "visible" });
+
+            await play(0, 1, 1);
+            await poll(async () => (await teams(1, 0)).join() === "A,B", "la finale devrait être A - B");
+        });
+
+        it("un visiteur non connecté voit tout le tableau mais aucune zone de saisie", async () => {
+            const { id } = await createViaApi(4);
+            await openAsVisitor(id);
+
+            assert.deepEqual(await titles(), ["Demi-finales", "Finale"]);
+            assert.deepEqual(await teams(0, 0), ["A", "D"]);
+
+            await openCard(0, 0);
+            assert.equal(await visible("#div_inputResult"), false);
+            assert.equal(await page.isDisabled("#btn_validSetResult"), true);
+        });
+
+        it("un visiteur voit les matchs joués et les équipes déjà qualifiées", async () => {
+            const { id, state } = await createViaApi(4);
+            const m = state.matches[0].matches[0];
+            const r = await server.post(`/api/matches/1/${m.id}/score`, { id, score1: 5, score2: 0 }, authAs(ALICE));
+            assert.equal(r.status, 200, r.text);
+
+            await openAsVisitor(id);
+            assert.deepEqual(await teams(1, 0), ["A", "À déterminer"]);
+            assert.deepEqual(await setsShown(0, 0), ["1", "0"]);
+        });
+
+        it("un autre utilisateur connecté n'a pas la saisie sur le tableau de quelqu'un d'autre", async () => {
+            const { id } = await createViaApi(4);
+            await page.goto(`${server.baseUrl}/#${id}`);
+            await page.reload();
+            await page.locator("#div_PLAY").waitFor({ state: "visible" });
+            await logIn(BOB);
+            await rounds().first().waitFor({ state: "visible" });
+
+            await openCard(0, 0);
+            assert.equal(await visible("#div_inputResult"), false);
+        });
+
+        it("le créateur retrouve la saisie après s'être connecté sur le tableau ouvert", async () => {
+            const { id } = await createViaApi(4);
+            await page.goto(`${server.baseUrl}/#${id}`);
+            await page.reload();
+            await page.locator("#div_PLAY").waitFor({ state: "visible" });
+            await logIn(ALICE);
+            await rounds().first().waitFor({ state: "visible" });
+
+            await openCard(0, 0);
+            assert.equal(await visible("#div_inputResult"), true);
+        });
+
+        it("quitter le tableau puis créer un Round Robin remplace complètement la vue", async () => {
+            await playScreen(["A", "B", "C", "D"], KO);
+            assert.equal(await rounds().count(), 2);
+
+            await page.click("#btn_comeBack");
+            await page.locator("#home").waitFor({ state: "visible" });
+            assert.equal(await page.locator("#div_koMatches").count(), 0, "le tableau doit disparaître en quittant le tournoi");
+
+            await playScreen(["A", "B", "C", "D"], { type: "RoundRobin", nbGameSet: 1 });
+            assert.equal(await rounds().count(), 0);
+            assert.equal(await page.locator("#div_koMatches").count(), 0);
+            assert.deepEqual(await page.locator("#div_scorePanel .div_panelTeamName").allTextContents(), ["A", "B", "C", "D"]);
+            assert.equal(await page.locator(".div_round").count(), 3);
+            assert.deepEqual(pageErrors, []);
+        });
+
+        it("et inversement : d'un Round Robin à un Simple KO", async () => {
+            await playScreen(["A", "B", "C", "D"], { type: "RoundRobin", nbGameSet: 1 });
+            await page.click("#btn_comeBack");
+            await page.locator("#home").waitFor({ state: "visible" });
+
+            await playScreen(["A", "B", "C", "D"], KO);
+            assert.equal(await page.locator("#div_scorePanel").count(), 0);
+            assert.equal(await page.locator(".btn_navigation").count(), 0);
+            assert.equal(await rounds().count(), 2);
+            assert.deepEqual(pageErrors, []);
+        });
+
+        it("ouvrir un tournoi de chaque type depuis la recherche affiche la bonne vue", async () => {
+            const ko = await createViaApi(4, { name: "Mon KO" });
+            const rr = await server.post("/api/tournament",
+                { teams: sampleTeams(4), ...defaultConfig, nbGameSet: 1, name: "Mon RR" }, authAs(ALICE));
+
+            await page.click("#follow_tournament");
+            await page.locator("#tournament_research").waitFor({ state: "visible" });
+            await page.locator(".btn_tournamentCard", { hasText: "Mon KO" }).click();
+            await rounds().first().waitFor({ state: "visible" });
+            assert.equal(await rounds().count(), 2);
+
+            await page.click("#btn_comeBack");
+            await page.locator(".btn_tournamentCard", { hasText: "Mon RR" }).click();
+            await page.locator("#div_scorePanel").waitFor({ state: "visible" });
+            assert.equal(await rounds().count(), 0);
+            assert.equal(rr.status, 200);
+            assert.ok(ko.id);
+            assert.deepEqual(pageErrors, []);
+        });
+    });
 });

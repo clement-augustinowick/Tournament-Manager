@@ -230,7 +230,7 @@ export class Tournament {
                     const team = match[side];
 
                     if (team === null && TYPES_WITH_EMPTY_SLOTS.has(tournamentInfos.tournamentType)) continue;
-                    
+
                     if (!isPlainObject(team) || typeof team.name !== "string" || !teamNumbers.has(team.teamNumber)) {
                         throw this.invalidFile(`le match ${match.id} a une équipe (${side}) inconnue.`);
                     }
@@ -238,6 +238,10 @@ export class Tournament {
 
                 if (match.team1 && match.team2 && match.team1.teamNumber === match.team2.teamNumber) {
                     throw this.invalidFile(`le match ${match.id} oppose une équipe à elle-même.`);
+                }
+
+                if ((!match.team1 || !match.team2) && match.set.length > 0) {
+                    throw this.invalidFile(`le match ${match.id} a des sets alors que ses équipes ne sont pas toutes connues.`);
                 }
 
                 for (const result of match.set) {
