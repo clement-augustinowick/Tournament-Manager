@@ -94,7 +94,7 @@ async function serveStatic(req, res) {
     }
 }
 
-const SPORTS = ["", "Badminton", "TableTennis", "Others"];
+const SPORTS = ["", "Badminton", "TableTennis", "VolleyBall", "Others"];
 const MAX_NAME_LENGTH = 60;
 
 function isRealDate(value) {

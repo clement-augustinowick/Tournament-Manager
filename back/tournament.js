@@ -17,10 +17,17 @@ const defaultMatch = {
     set: []
 };
 
+const TYPES_WITH_EMPTY_SLOTS = new Set(["SimpleKO"]);
+
 export class Tournament {
     constructor() {
         this.tournamentGenerators = {
-            RoundRobin: () => this.generateRoundRobin()
+            RoundRobin: () => this.generateRoundRobin(),
+            SimpleKO: () => this.generateSimpleKO()
+        };
+
+        this.matchEndHandlers = {
+            SimpleKO: (roundIndex, matchIndex, winner) => this.advanceKOWinner(roundIndex, matchIndex, winner)
         };
 
         this.reset();
@@ -221,13 +228,15 @@ export class Tournament {
 
                 for (const side of ["team1", "team2"]) {
                     const team = match[side];
+
+                    if (team === null && TYPES_WITH_EMPTY_SLOTS.has(tournamentInfos.tournamentType)) continue;
                     
                     if (!isPlainObject(team) || typeof team.name !== "string" || !teamNumbers.has(team.teamNumber)) {
                         throw this.invalidFile(`le match ${match.id} a une équipe (${side}) inconnue.`);
                     }
                 }
 
-                if (match.team1.teamNumber === match.team2.teamNumber) {
+                if (match.team1 && match.team2 && match.team1.teamNumber === match.team2.teamNumber) {
                     throw this.invalidFile(`le match ${match.id} oppose une équipe à elle-même.`);
                 }
 
@@ -248,6 +257,14 @@ export class Tournament {
 
         const match = round.matches.find(m => m.id === Number(matchId));
         if (!match) throw new Error("Match introuvable.");
+
+        if (match.bye) {
+            throw new Error("Cette équipe est exemptée de ce match : il n'y a rien à jouer.");
+        }
+
+        if (!match.team1 || !match.team2) {
+            throw new Error("Ce match ne peut pas encore être joué : les deux équipes ne sont pas connues.");
+        }
 
         score1 = Number(score1);
         score2 = Number(score2);
@@ -301,8 +318,15 @@ export class Tournament {
         loserState.goalAverage -= goalAverage;
 
         const matchWinner = this.checkMatchEnded(match);
+        
         if (matchWinner) {
             winnerState.nbVictory += 1;
+
+            const onMatchEnded = this.matchEndHandlers[this.tournamentInfos.tournamentType];
+
+            if (onMatchEnded) {
+                onMatchEnded(this.matches.indexOf(round), round.matches.indexOf(match), winner);
+            }
         }
 
         this.currentRound = Number(roundId);
@@ -310,7 +334,7 @@ export class Tournament {
         return this.getState();
     }
 
-    checkMatchEnded(match) {
+    countSets(match) {
         let team1Sets = 0;
         let team2Sets = 0;
 
@@ -319,6 +343,14 @@ export class Tournament {
             if (result.score2 > result.score1) team2Sets++;
         }
 
+        return { team1Sets, team2Sets };
+    }
+
+    checkMatchEnded(match) {
+        if (match.bye) return (match.team1 ?? match.team2)?.name ?? "";
+
+        const { team1Sets, team2Sets } = this.countSets(match);
+
         if (team1Sets >= this.tournamentInfos.nbGameSet) return match.team1.name;
         if (team2Sets >= this.tournamentInfos.nbGameSet) return match.team2.name;
 
@@ -326,20 +358,46 @@ export class Tournament {
     }
 
     getRanking() {
-        return [...this.teamsList].sort((a, b) => {
+        const sorted = [...this.teamsList].sort((a, b) => {
             if (a.nbVictory !== b.nbVictory) return b.nbVictory - a.nbVictory;
             if (a.nbSetWon !== b.nbSetWon) return b.nbSetWon - a.nbSetWon;
             return b.goalAverage - a.goalAverage;
+        });
+
+        let rank = 0;
+        let previous = null;
+
+        return sorted.map(team => {
+            const isTied = previous
+                && team.nbVictory === previous.nbVictory
+                && team.nbSetWon === previous.nbSetWon
+                && team.goalAverage === previous.goalAverage;
+
+            if (!isTied) rank++;
+            previous = team;
+
+            return { ...team, rank };
         });
     }
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////
 
     getState() {
+        const matches = structuredClone(this.matches);
+
+        for (const round of matches) {
+            for (const match of round.matches) {
+                const { team1Sets, team2Sets } = this.countSets(match);
+                match.team1Sets = team1Sets;
+                match.team2Sets = team2Sets;
+                match.winner = this.checkMatchEnded(match);
+            }
+        }
+
         return {
             teamsList: structuredClone(this.teamsList),
             tournamentInfos: structuredClone(this.tournamentInfos),
-            matches: structuredClone(this.matches),
+            matches,
             currentRound: this.currentRound
         };
     }
@@ -384,4 +442,63 @@ export class Tournament {
             rotation = [fixed, ...rest];
         }
     }
+    
+    ///////////////////////////////////////////////////////////////////////////////////////////////////
+    
+    getSeedOrder(size) {
+        let order = [1, 2];
+
+        while (order.length < size) {
+            const total = order.length * 2;
+            order = order.flatMap(seed => [seed, total + 1 - seed]);
+        }
+
+        return order;
+    }
+
+    generateSimpleKO() {
+        const teams = this.teamsList.map(team => ({ name: team.name, teamNumber: team.teamNumber }));
+
+        const size = 2 ** Math.ceil(Math.log2(teams.length));
+        const roundCount = Math.log2(size);
+        const slots = this.getSeedOrder(size).map(seed => teams[seed - 1] ?? null);
+
+        let matchID = 1;
+
+        for (let r = 0; r < roundCount; r++) {
+            const round = { id: r + 1, matches: [] };
+            const matchCount = size / 2 ** (r + 1);
+
+            for (let i = 0; i < matchCount; i++) {
+                const match = structuredClone(defaultMatch);
+                match.id = matchID++;
+
+                if (r === 0) {
+                    match.team1 = slots[2 * i];
+                    match.team2 = slots[2 * i + 1];
+
+                    if (!match.team1 || !match.team2) match.bye = true;
+                }
+
+                round.matches.push(match);
+            }
+
+            this.matches.push(round);
+        }
+
+        this.matches[0].matches.forEach((match, matchIndex) => {
+            if (match.bye) this.advanceKOWinner(0, matchIndex, match.team1 ?? match.team2);
+        });
+    }
+
+    advanceKOWinner(roundIndex, matchIndex, team) {
+        const nextRound = this.matches[roundIndex + 1];
+        if (!nextRound) return;
+
+        const nextMatch = nextRound.matches[Math.floor(matchIndex / 2)];
+        const side = matchIndex % 2 === 0 ? "team1" : "team2";
+
+        nextMatch[side] = { name: team.name, teamNumber: team.teamNumber };
+    }
+    
 }
