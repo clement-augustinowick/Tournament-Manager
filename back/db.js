@@ -36,7 +36,7 @@ export async function getTournament(id){
 
     const { data, error } = await supabase
         .from("tournaments")
-        .select("state, sport, started_date, administrator")
+        .select("state, sport, started_date, administrator, name")
         .eq("id", id)
         .maybeSingle()
     

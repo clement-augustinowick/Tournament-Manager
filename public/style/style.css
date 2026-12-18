@@ -25,7 +25,6 @@ p, li, button {
 .container {
     width: 100%;
     min-height: 100vh;
-    min-height: 100vh;
     display: flex;
     justify-content: center;
     align-items: center;
@@ -114,6 +113,7 @@ p, li, button {
     flex-direction: column;
     gap: 20px;
     padding: 1%;
+    margin: 0 5px;
 }
 
 .div_matches h3 {
@@ -340,14 +340,15 @@ p, li, button {
 }
 
 #div_PLAY {
-    margin-top: 30px;
     width: 100%;
+    height: 80vh;
+    display: flex;
+    flex-direction: column;
 }
 
 #tournamentView {
     width: 100%;
     display: flex;
-    gap: 5%;
     justify-content: center;
 }
 
@@ -355,12 +356,7 @@ p, li, button {
 #div_scorePanel {
     width: 100%;
     overflow: auto;
-    /*scrollbar-width: none;/*cacher scrollbar*/
 }
-
-/*#div_scorePanel::-webkit-scrollbar {/*cacher scrollbar
-    display: none;
-}*/
 
 #div_scorePanelTitle {
     width: 100%;
@@ -691,4 +687,18 @@ p, li, button {
 .ko_unknown {
     color: grey;
     font-style: italic;
+}
+
+
+#tournamentInfoHeader {
+    align-self: center;
+    width: 90%;
+    height: 8vh;
+    margin-bottom: 10px;
+    background-color: white;
+    border-radius: 35px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px;
 }
