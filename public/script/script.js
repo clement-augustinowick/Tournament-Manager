@@ -18,6 +18,13 @@ let state = {
 
 let tournamentId = null;
 
+let tournamentMeta = { name: "", sport: "Others", date: null };
+
+const typeLabels = {
+    RoundRobin: "Round Robin",
+    SimpleKO: "Simple KO"
+};
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 const tournamentTypes = {};
@@ -146,6 +153,7 @@ function leaveTournament() {
 
     tournamentId = null;
     user.state = "visitor";
+    tournamentMeta = { name: "", sport: "Others", date: null };
 
     resetCreation();
 }
@@ -192,9 +200,27 @@ function restoreNavigation() {
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // Affichage tournoi
 
+function renderTournamentHeader() {
+    const infos = state.tournamentInfos;
+    const type = tournamentTypes[infos.tournamentType];
+    const setText = (id, value) => { document.getElementById(id).textContent = value; };
+
+    setText("info_name", tournamentMeta.name);
+    setText("info_sport", sportLabels[tournamentMeta.sport] ?? "Sport non défini");
+    setText("info_date", formatTournamentDate(tournamentMeta.date));
+    setText("info_type", typeLabels[infos.tournamentType] ?? infos.tournamentType);
+    setText("info_nbGame", infos.nbGame);
+    setText("info_nbGameSet", infos.nbGameSet);
+    setText("info_nbSetPoint", infos.nbSetPoint);
+    setText("info_pointSpread", infos.pointSpread);
+
+    document.getElementById("info_nbGameRow").style.display = type?.usesNbGame ? "" : "none";
+}
+
 function displayTournament() {
     const type = getTournamentType(state.tournamentInfos.tournamentType);
 
+    renderTournamentHeader();
     document.getElementById("tournamentView").replaceChildren(...type.buildView());
     type.render();
 
@@ -205,6 +231,11 @@ async function openTournament(id) {
     const result = await api(`/api/tournaments/${id}`);
     state = result.state;
     tournamentId = result.id;
+    tournamentMeta = {
+        name: result.name,
+        sport: result.sport,
+        date: result.started_date
+    };
 
     const me = currentUser();
     user.state = me && result.administrator === me.id ? "administrator" : "visitor";

@@ -179,7 +179,10 @@ async function handler(req, res) {
                 success: true,
                 id: getMatch[1],
                 state: record.state,
-                administrator: record.administrator
+                administrator: record.administrator,
+                name: record.name,
+                sport: record.sport,
+                started_date: record.started_date
             });
         }
 
