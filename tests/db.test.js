@@ -142,14 +142,14 @@ describe("db.js - getTournament()", () => {
 
     it("lit uniquement les colonnes nécessaires, filtrées sur l'identifiant", async () => {
         const db = await loadDb();
-        globalThis.__sb.result = { data: { state: { a: 1 }, sport: "Others", started_date: "2026-01-01", administrator: "u" }, error: null };
+        globalThis.__sb.result = { data: { state: { a: 1 }, sport: "Others", started_date: "2026-01-01", administrator: "u", name: "Mon tournoi" }, error: null };
 
         const record = await db.getTournament(ID);
 
-        assert.deepEqual(record, { state: { a: 1 }, sport: "Others", started_date: "2026-01-01", administrator: "u" });
+        assert.deepEqual(record, { state: { a: 1 }, sport: "Others", started_date: "2026-01-01", administrator: "u", name: "Mon tournoi" });
         const call = only();
         assert.equal(call.table, "tournaments");
-        assert.deepEqual(op(call, "select").slice(1), ["state, sport, started_date, administrator"]);
+        assert.deepEqual(op(call, "select").slice(1), ["state, sport, started_date, administrator, name"]);
         assert.deepEqual(op(call, "eq").slice(1), ["id", ID]);
     });
 
