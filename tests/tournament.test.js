@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Tournament } from "../back/tournament.js";
@@ -182,6 +181,16 @@ describe("Tournament.configure()", () => {
         });
     }
 
+    for (const type of ["RoundRobin", "SimpleKO"]) {
+        it(`accepte le type implémenté "${type}"`, () => {
+            const t = new Tournament();
+            t.setTeams(sampleTeams(4));
+            assert.doesNotThrow(() => t.configure({ ...defaultConfig, tournamentType: type }));
+            assert.equal(t.tournamentInfos.tournamentType, type);
+            assert.ok(t.matches.length > 0);
+        });
+    }
+
     it("refuse un type inconnu", () => {
         const t = new Tournament();
         t.setTeams(sampleTeams(3));
@@ -227,14 +236,14 @@ describe("Tournament.configure()", () => {
         assert.ok(t.teamsList.every(x => x.nbVictory === 0 && x.nbSetWon === 0 && x.goalAverage === 0));
     });
 
-    // it("un type inconnu est refusé SANS rien modifier (configuration atomique)", () => {
-    //     const t = makeTournament(4, { nbGameSet: 2, nbSetPoint: 21 });
-    //     t.addSet(1, allMatches(t)[0].id, 21, 0);
-    //     const before = JSON.stringify(t.getState());
+    it("un type inconnu est refusé SANS rien modifier (configuration atomique)", () => {
+        const t = makeTournament(4, { nbGameSet: 2, nbSetPoint: 21 });
+        t.addSet(1, allMatches(t)[0].id, 21, 0);
+        const before = JSON.stringify(t.getState());
 
-    //     assert.throws(() => t.configure({ ...defaultConfig, tournamentType: "SimpleKO" }), /n'a pas été implémenté/);
-    //     assert.equal(JSON.stringify(t.getState()), before);
-    // });
+        assert.throws(() => t.configure({ ...defaultConfig, tournamentType: "DoubleKO" }), /n'a pas été implémenté/);
+        assert.equal(JSON.stringify(t.getState()), before);
+    });
 
     it("des paramètres invalides sont refusés SANS rien modifier", () => {
         const t = makeTournament(4, { nbGameSet: 2 });
@@ -885,4 +894,172 @@ describe("Tournament.addSet() - scores entiers", () => {
                 assert.ok(t.teamsList.every(x => x.goalAverage === 0));
             });
     }
+});
+
+describe("Tournament.getRanking() - rang", () => {
+    const withStats = (t, stats) => {
+        for (const [name, nbVictory, nbSetWon, goalAverage] of stats) {
+            Object.assign(t.teamsList.find(x => x.name === name), { nbVictory, nbSetWon, goalAverage });
+        }
+        return t;
+    };
+
+    it("numérote les équipes de 1 à n quand il n'y a pas d'égalité", () => {
+        const t = withStats(makeTournament(4), [["A", 3, 6, 10], ["B", 2, 4, 5], ["C", 1, 2, 0], ["D", 0, 0, -15]]);
+        assert.deepEqual(t.getRanking().map(x => [x.name, x.rank]), [["A", 1], ["B", 2], ["C", 3], ["D", 4]]);
+    });
+
+    it("des équipes à égalité parfaite (victoires, sets et goal average) partagent le même rang", () => {
+        const t = withStats(makeTournament(4), [["A", 2, 4, 5], ["B", 2, 4, 5], ["C", 1, 0, 0], ["D", 0, 0, 0]]);
+        assert.deepEqual(t.getRanking().map(x => x.rank), [1, 1, 2, 3]);
+    });
+
+    it("le rang suivant une égalité est le rang d'après (pas de saut)", () => {
+        const t = withStats(makeTournament(5), [["A", 3, 0, 0], ["B", 1, 0, 0], ["C", 1, 0, 0], ["D", 1, 0, 0], ["E", 0, 0, 0]]);
+        assert.deepEqual(t.getRanking().map(x => x.rank), [1, 2, 2, 2, 3]);
+    });
+
+    it("tout le monde à égalité : tout le monde est premier", () => {
+        const t = makeTournament(4);
+        assert.deepEqual(t.getRanking().map(x => x.rank), [1, 1, 1, 1]);
+    });
+
+    it("le goal average ou les sets gagnés suffisent à départager deux équipes", () => {
+        const byGoalAverage = withStats(makeTournament(3), [["A", 1, 2, 4], ["B", 1, 2, 3], ["C", 0, 0, 0]]);
+        assert.deepEqual(byGoalAverage.getRanking().map(x => x.rank), [1, 2, 3]);
+
+        const bySets = withStats(makeTournament(3), [["A", 1, 3, 0], ["B", 1, 2, 9], ["C", 0, 0, 0]]);
+        assert.deepEqual(bySets.getRanking().map(x => x.name), ["A", "B", "C"]);
+        assert.deepEqual(bySets.getRanking().map(x => x.rank), [1, 2, 3]);
+    });
+
+    it("ajoute le rang à une copie : teamsList n'est pas modifiée", () => {
+        const t = makeTournament(3);
+        const ranking = t.getRanking();
+        assert.ok(ranking.every(x => "rank" in x));
+        assert.ok(t.teamsList.every(x => !("rank" in x)));
+        ranking[0].name = "HACK";
+        assert.ok(t.teamsList.every(x => x.name !== "HACK"));
+    });
+
+    it("conserve toutes les statistiques de l'équipe dans le classement", () => {
+        const t = withStats(makeTournament(3), [["A", 2, 4, 7], ["B", 0, 0, 0], ["C", 0, 0, 0]]);
+        const first = t.getRanking()[0];
+        assert.deepEqual(
+            [first.name, first.teamNumber, first.nbVictory, first.nbSetWon, first.goalAverage],
+            ["A", 1, 2, 4, 7]
+        );
+    });
+
+    it("un tournoi joué : les équipes ayant les mêmes résultats partagent le rang", () => {
+        const t = makeTournament(3, { nbGameSet: 1 });
+        // tout le monde gagne un match et en perd un : A bat B (5-0), B bat C (5-0), C bat A (5-0)
+        const play = (winner, loser) => {
+            const round = t.matches.find(r => r.matches.some(m => [m.team1.name, m.team2.name].sort().join() === [winner, loser].sort().join()));
+            const m = round.matches.find(m => [m.team1.name, m.team2.name].sort().join() === [winner, loser].sort().join());
+            const first = m.team1.name === winner;
+            t.addSet(round.id, m.id, first ? 5 : 0, first ? 0 : 5);
+        };
+        play("A", "B"); play("B", "C"); play("C", "A");
+        assert.deepEqual(t.getRanking().map(x => x.rank), [1, 1, 1]);
+    });
+});
+
+describe("Tournament.getState() - valeurs calculées par le serveur", () => {
+    const firstMatchOf = t => t.getState().matches[0].matches[0];
+
+    it("chaque match porte team1Sets, team2Sets et winner (0, 0 et vide au départ)", () => {
+        const state = makeTournament(4).getState();
+        for (const m of state.matches.flatMap(r => r.matches)) {
+            assert.equal(m.team1Sets, 0);
+            assert.equal(m.team2Sets, 0);
+            assert.equal(m.winner, "");
+        }
+    });
+
+    it("compte les sets gagnés par chaque équipe, dans les deux sens", () => {
+        const t = makeTournament(4, { nbGameSet: 3 });
+        const id = allMatches(t)[0].id;
+        t.addSet(1, id, 5, 0);
+        assert.deepEqual([firstMatchOf(t).team1Sets, firstMatchOf(t).team2Sets], [1, 0]);
+        t.addSet(1, id, 0, 5);
+        assert.deepEqual([firstMatchOf(t).team1Sets, firstMatchOf(t).team2Sets], [1, 1]);
+        t.addSet(1, id, 0, 5);
+        assert.deepEqual([firstMatchOf(t).team1Sets, firstMatchOf(t).team2Sets], [1, 2]);
+        assert.equal(firstMatchOf(t).winner, "");
+    });
+
+    it("indique le vainqueur quand le match est terminé (équipe 1 puis équipe 2)", () => {
+        const t = makeTournament(4, { nbGameSet: 1 });
+        const [m1, m2] = [allMatches(t)[0], allMatches(t)[1]];
+        t.addSet(1, m1.id, 5, 0);
+        t.addSet(1, m2.id, 0, 5);
+        const matches = t.getState().matches[0].matches;
+        assert.equal(matches[0].winner, m1.team1.name);
+        assert.equal(matches[1].winner, m2.team2.name);
+    });
+
+    it("remontada 1-2 : le vainqueur est l'équipe qui a fini devant", () => {
+        const t = makeTournament(4, { nbGameSet: 2 });
+        const m = allMatches(t)[0];
+        t.addSet(1, m.id, 5, 0);
+        t.addSet(1, m.id, 0, 5);
+        t.addSet(1, m.id, 0, 5);
+        assert.equal(firstMatchOf(t).winner, m.team2.name);
+        assert.deepEqual([firstMatchOf(t).team1Sets, firstMatchOf(t).team2Sets], [1, 2]);
+    });
+
+    it("ne modifie pas les matchs internes du tournoi (ajout sur la copie uniquement)", () => {
+        const t = makeTournament(4);
+        t.getState();
+        const m = t.matches[0].matches[0];
+        assert.ok(!("winner" in m) && !("team1Sets" in m) && !("team2Sets" in m));
+    });
+
+    it("les valeurs sont recalculées à chaque appel, quoi qu'il y ait dans les données chargées", () => {
+        const data = makeTournament(4).getState();
+        data.matches[0].matches[0].winner = "TRICHE";
+        data.matches[0].matches[0].team1Sets = 99;
+        const t = new Tournament();
+        t.loadState(data);
+        const shown = firstMatchOf(t);
+        assert.deepEqual([shown.team1Sets, shown.team2Sets, shown.winner], [0, 0, ""]);
+    });
+
+    it("un tournoi joué en entier : autant de vainqueurs que de victoires comptées", () => {
+        const t = makeTournament(5, { nbGameSet: 1 });
+        for (const round of t.matches) for (const m of round.matches) t.addSet(round.id, m.id, 5, 0);
+        const state = t.getState();
+        const winners = state.matches.flatMap(r => r.matches).map(m => m.winner);
+        assert.ok(winners.every(Boolean));
+        assert.equal(winners.length, state.teamsList.reduce((sum, x) => sum + x.nbVictory, 0));
+    });
+
+    it("reste sérialisable en JSON sans perte après des sets joués", () => {
+        const t = makeTournament(4, { nbGameSet: 2 });
+        t.addSet(1, allMatches(t)[0].id, 5, 0);
+        const state = t.getState();
+        assert.deepEqual(JSON.parse(JSON.stringify(state)), state);
+    });
+});
+
+describe("Tournament.countSets()", () => {
+    const t = makeTournament(3);
+
+    it("0-0 sans aucun set", () => {
+        assert.deepEqual(t.countSets({ set: [] }), { team1Sets: 0, team2Sets: 0 });
+    });
+
+    it("compte les sets gagnés par chaque équipe", () => {
+        const match = { set: [{ score1: 5, score2: 0 }, { score1: 1, score2: 5 }, { score1: 0, score2: 5 }] };
+        assert.deepEqual(t.countSets(match), { team1Sets: 1, team2Sets: 2 });
+    });
+
+    it("ignore les sets nuls éventuels", () => {
+        assert.deepEqual(t.countSets({ set: [{ score1: 2, score2: 2 }] }), { team1Sets: 0, team2Sets: 0 });
+    });
+
+    it("ne dépend pas des équipes du match (fonctionne avec des places vides)", () => {
+        assert.deepEqual(t.countSets({ team1: null, team2: null, set: [] }), { team1Sets: 0, team2Sets: 0 });
+    });
 });

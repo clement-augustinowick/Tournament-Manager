@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Tournament } from "../back/tournament.js";
@@ -72,6 +71,8 @@ describe("loadState() - fichiers corrompus refusés", () => {
         ["match dont 'set' n'est pas une liste", d => { firstMatch(d).set = "x"; }],
         ["match sans identifiant", d => { delete firstMatch(d).id; }],
         ["match en double", d => { d.matches[1].matches[0].id = firstMatch(d).id; }],
+        ["équipe de match null (réservé au Simple KO, refusé en Round Robin)", d => { firstMatch(d).team1 = null; }],
+        ["deuxième équipe de match null (réservé au Simple KO, refusé en Round Robin)", d => { firstMatch(d).team2 = null; }],
         ["équipe de match inconnue", d => { firstMatch(d).team1.teamNumber = 999; }],
         ["équipe de match sans nom", d => { delete firstMatch(d).team1.name; }],
         ["match d'une équipe contre elle-même", d => { firstMatch(d).team2 = { ...firstMatch(d).team1 }; }],

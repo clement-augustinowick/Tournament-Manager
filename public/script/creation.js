@@ -142,6 +142,13 @@ async function GetTournamentInfos() {
 
         state = result.state;
         tournamentId = result.id;
+
+        tournamentMeta = {
+            name: document.getElementById("input_tournamentName").value.trim(),
+            sport: sportName,
+            date: document.getElementById("input_dateTournament").value || todayLocalISO()
+        };
+
         location.hash = tournamentId;
         user.state = "administrator";
 
